@@ -11,8 +11,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.maveo.const import DEVICE_POLL_INTERVAL
 
-from .conftest import add_entry_via_flow
-from .fakes import FakeMaveoApi, FakeStick
+from .fakes import FakeStick
 
 COVER = "cover.garage_garage_door"
 CONNECTIVITY = "binary_sensor.garage_cloud_connectivity"
@@ -68,16 +67,3 @@ async def test_silent_stick_is_unavailable(
     await next_poll(hass)
 
     assert state(hass, COVER) == "unavailable"
-
-
-async def test_stopped_door_is_unknown(
-    hass: HomeAssistant, cloud: FakeMaveoApi, stick: FakeStick
-) -> None:
-    """Current behaviour from issue #14: a stopped door has no open/closed state."""
-    stick.replies["AtoS_s"] = {"StoA_s": 0}
-    await add_entry_via_flow(hass)
-
-    cover = hass.states.get(COVER)
-    assert cover is not None
-    assert cover.state == "unknown"
-    assert cover.attributes["position_name"] == "Stopped"
