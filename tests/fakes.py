@@ -17,7 +17,9 @@ boto3/requests/websockets clients.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import boto3
@@ -33,6 +35,25 @@ PASSWORD = "Correct-horse-1"
 DEVICE_ID = "1001"
 DEVICE_NAME = "Garage"
 IOT_HOSTNAME = "iot.maveo.test"
+
+
+# Lifetime of the AWS credentials the identity pool hands out. AWS issues
+# 1 h credentials; moto issues 90 s ones, which would make every poll log in.
+CREDENTIALS_LIFETIME = timedelta(hours=1)
+
+
+def issue_aws_lifetime_credentials(
+    original: Callable[[Any, str], str],
+) -> Callable[[Any, str], str]:
+    """Wrap moto's GetCredentialsForIdentity to use CREDENTIALS_LIFETIME."""
+
+    def get_credentials_for_identity(backend: Any, identity_id: str) -> str:
+        response = json.loads(original(backend, identity_id))
+        expiration = datetime.now(UTC) + CREDENTIALS_LIFETIME
+        response["Credentials"]["Expiration"] = expiration.timestamp()
+        return json.dumps(response)
+
+    return get_credentials_for_identity
 
 
 @dataclass(frozen=True)
