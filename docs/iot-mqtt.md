@@ -312,19 +312,36 @@ Note: `StoA_ventilation` command:0 is sent twice (device behaviour).
 ```
 
 
-### Observed 2026-12-16 — STOP tests (maveo connect stick, no intermediate position learned)
+### Observed 2026-12-16 — STOP and travel times (maveo connect stick, no intermediate position learned)
 
-Commands sent with `cli.py raw` while the maintainer watched the door.
+Commands sent while the maintainer watched the door: with `cli.py raw` for the STOPs at rest
+and while closing, and with a script that keeps one MQTT session and logs each packet with
+its time since the command for the rest. Times are from the command.
 
 | Door | Sent | Replies | Door |
 |---|---|---|---|
 | Closed (`StoA_s` 4) | `{"AtoS_g": 0}` | `{"StoA_g_r":1}`, then `{"StoA_l_r":1}`; status still 4 | did not move |
 | Fully open (`StoA_s` 3) | `{"AtoS_g": 0}` | `{"StoA_g_r":1}`; status still 3 after 8 s | did not move |
 | Closing (`StoA_s` 2) | `{"AtoS_g": 0}` 3.4 s after close | `{"StoA_g_r":1}`, then `StoA_s` 0 within 0.3 s; still 0 after 8 s | stopped mid-travel |
+| Opening from closed (`StoA_s` 1 at 0.67 s) | `{"AtoS_g": 0}` at 1.57 s | `{"StoA_g_r":1}` at 1.92 s, `StoA_s` 0 at 2.23 s; still 0 after 30 s | stopped about 20 cm up, did not move again |
 
+| Travel | Moving status | End status | Seen at the door (approximate) |
+|---|---|---|---|
+| Close from stopped 20 cm up | 2 at 0.69 s | 4 at 2.61 s | closed |
+| Open from closed, no STOP | 1 at 0.68 s | 3 at 13.54 s | slow-down of about 1 s just before the top |
+| Close from open, no STOP | 2 at 0.70 s | 4 at 15.03 s | slow-down of at least 4 s before the bottom |
+
+- The times measured by the stick are reliable. What was seen at the door is not: it was
+  called out by voice and could not be lined up with the log to better than several seconds
+  (about 10 s passed between the call to start and the first movement). So these runs do not
+  show whether 3 and 4 come at the end position or when the slow-down starts. Roughly, the
+  end status came around the end of the travel.
 - The stick also publishes `StoA_s` on its own at each change of state, without a request.
 - `StoA_l_r: 1` came once, right after the first STOP on the closed door. It is the light
   read reply key; why it was sent then is not understood.
+- A session held open by the script was closed by the server after about 15 to 30 s
+  (WebSocket close, code 1005), although the MQTT keep-alive is 60 s. The coordinator's
+  polls are much shorter and are not affected.
 
 #### Not proven: early "open" in the slow-down zone, and the drive finishing its travel
 
@@ -335,12 +352,13 @@ Observed once, opening from a door stopped about two thirds up:
 - 3.4 s: STOP sent, acknowledged with `StoA_g_r 1`. The door stopped just below the top, but
   no `StoA_s` 0 followed: the status stayed 3.
 - A few seconds later the drive moved up on its own, a short distance, to the top end
-  position. Without a STOP, this drive normally just slows down near the top, with no pause.
+  position.
 
 Hypothesis, not verified: the drive reports "open" as soon as it enters its slow-down zone
 before the end position. A STOP there leaves it just short of the end position, and the drive
-then completes the travel to reach it. If so, Home Assistant shows "open" a second or two
-before the door is really at the top, and a STOP in that zone does not give "stopped".
+then completes the travel. The full openings above could not confirm or rule this out (see the
+note under the table), and the case was not reproduced. It may also depend on starting from a
+stopped door near the top.
 
 What the Marantec manual says: Comfort 360/370/380 drives have a configurable slow-down
 before each end position, "Softlauf"
@@ -349,10 +367,6 @@ level 6 "Variable Geschwindigkeit"): menu 3 "Softlaufposition AUF" sets where th
 starts before the open position, menu 2 its speed (1–16, default 8); menus 8 and 6 do the same
 for closing. The manual does not describe a stop inside that zone, nor the drive finishing its
 travel afterwards, and no maveo page mentions it.
-
-To check: open from fully closed with no STOP and see whether `StoA_s` 3 also comes before the
-top; then send STOP well before the slow-down (about 1.5 s) and expect `StoA_s` 0, as when
-closing.
 
 ---
 
