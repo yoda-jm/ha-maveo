@@ -3,16 +3,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .auth import authenticate, AuthResult
+from .auth import AuthResult, authenticate
 from .client import MaveoClient
-from .const import DOMAIN, DEVICE_POLL_INTERVAL
+from .const import DEVICE_POLL_INTERVAL, DOMAIN
 from .iot import Command, MaveoIoTClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,8 +90,8 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         auth: AuthResult = self._edata()["auth"]
         expiry = auth.expiration
         if not expiry.tzinfo:
-            expiry = expiry.replace(tzinfo=timezone.utc)
-        if expiry < datetime.now(timezone.utc) + timedelta(minutes=10):
+            expiry = expiry.replace(tzinfo=UTC)
+        if expiry < datetime.now(UTC) + timedelta(minutes=10):
             edata = self._edata()
             _LOGGER.debug("Refreshing Maveo AWS credentials")
             new_auth = await self.hass.async_add_executor_job(
@@ -122,7 +122,7 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             result.update(
                 await self._fetch_mqtt_state(edata["auth"], edata["config"])
             )
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - device shows offline, poll continues
             _LOGGER.warning(
                 "MQTT state fetch failed for %s: %s", self.device_id, err
             )

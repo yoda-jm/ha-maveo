@@ -5,7 +5,7 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResult
 
-from .auth import authenticate, AuthError
+from .auth import AuthError, authenticate
 from .config import Region, get_config
 from .const import DOMAIN
 

@@ -3,7 +3,8 @@
 import base64
 import os
 from dataclasses import dataclass
-from urllib.parse import urlencode, unquote_plus
+from typing import ClassVar
+from urllib.parse import unquote_plus, urlencode
 
 import requests
 from Crypto.Cipher import AES
@@ -117,7 +118,7 @@ class MaveoClient:
     Requires a valid AuthResult from maveo.auth.authenticate().
     """
 
-    _HEADERS = {
+    _HEADERS: ClassVar[dict[str, str]] = {
         "Content-Type": "application/json",
         "User-Agent": "MaveoApp/2.6.0",
     }

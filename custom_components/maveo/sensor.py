@@ -22,7 +22,6 @@ from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
 from .guest_coordinator import MaveoGuestCoordinator
 
-
 # ---------------------------------------------------------------------------
 # Device sensors
 # ---------------------------------------------------------------------------
@@ -349,6 +348,6 @@ class MaveoGuestSensor(CoordinatorEntity[MaveoGuestCoordinator], SensorEntity):
         if guest.ttl.isdigit():
             import datetime
             attrs["expires_at"] = datetime.datetime.fromtimestamp(
-                int(guest.ttl), tz=datetime.timezone.utc
+                int(guest.ttl), tz=datetime.UTC
             ).isoformat()
         return attrs

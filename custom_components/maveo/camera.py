@@ -148,6 +148,6 @@ class MaveoGuestQRCamera(CoordinatorEntity[MaveoGuestCoordinator], Camera):
                 )
             )
             return await self.hass.async_add_executor_job(_generate_qr_jpeg, link)
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - no image rather than a broken camera
             _LOGGER.warning("QR generation failed for guest %s: %s", self.user_id, err)
             return None

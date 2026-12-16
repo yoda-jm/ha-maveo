@@ -7,8 +7,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .auth import authenticate, AuthError
-from .client import MaveoClient, APIError
+from .auth import AuthError, authenticate
+from .client import APIError, MaveoClient
 from .config import Region, get_config
 from .const import DOMAIN, PLATFORMS
 from .coordinator import MaveoDeviceCoordinator

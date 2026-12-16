@@ -16,13 +16,13 @@ import hashlib
 import hmac
 import json
 import ssl
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import ClassVar
 
 import websockets
 
 from .auth import AuthResult
 from .config import Config
-
 
 # ---------------------------------------------------------------------------
 # Commands (from decompiled libmaveo-app)
@@ -30,34 +30,34 @@ from .config import Config
 
 class Command:
     # Actions
-    LIGHT_ON          = {"AtoS_l": 1}
-    LIGHT_OFF         = {"AtoS_l": 0}
-    GARAGE_OPEN       = {"AtoS_g": 1}   # confirmed live: opens door
-    GARAGE_CLOSE      = {"AtoS_g": 2}   # confirmed live: closes door
-    GARAGE_STOP       = {"AtoS_g": 0}   # confirmed live: stops door mid-travel
-    GARAGE_VENTILATE  = {"AtoS_g": 3}   # ventilation position (which intermediate position is used: conflicting docs)
+    LIGHT_ON: ClassVar[dict] = {"AtoS_l": 1}
+    LIGHT_OFF: ClassVar[dict] = {"AtoS_l": 0}
+    GARAGE_OPEN: ClassVar[dict] = {"AtoS_g": 1}   # confirmed live: opens door
+    GARAGE_CLOSE: ClassVar[dict] = {"AtoS_g": 2}   # confirmed live: closes door
+    GARAGE_STOP: ClassVar[dict] = {"AtoS_g": 0}   # confirmed live: stops door mid-travel
+    GARAGE_VENTILATE: ClassVar[dict] = {"AtoS_g": 3}   # ventilation position (which intermediate position is used: conflicting docs)
     # Read commands
-    STATUS        = {"AtoS_s": 0}   # → StoA_s: door position int
+    STATUS: ClassVar[dict] = {"AtoS_s": 0}   # → StoA_s: door position int
                                      #   NOTE: also triggers a full state dump (see docs/iot-mqtt.md):
                                      #   weather, ventilation, sensor, GPS, WiFi, ime_learn — StoA_s arrives last
-    VERSION       = {"AtoS_v": 0}   # → StoA_v: firmware version string (e.g. "1.2.0")
-    LIGHT_READ    = {"AtoS_l_r": 0} # → StoA_l_r: light state (0=off, 1=on)
-    SERIAL        = {"AtoS_get_serial": 0}  # → StoA_serial: serial number string
-    NAME_READ     = {"AtoS_name_r": 0}      # → StoA_name_r: device name string
-    TTC_READ      = {"AtoS_ttc_r": 0}       # → StoA_ttc_r: time-to-close minutes (0=disabled)
-    BUZZER_READ   = {"AtoS_buzzer_r": 0}    # → StoA_buzzer_r: buzzer state string
-    GPS_READ      = {"AtoS_gps_req": 0}     # → StoA_gps: {lat, lng} or 0 if unavailable
-    WIFI_READ     = {"AtoS_wifi_ap": 0}     # → StoA_wifi_ap: {ssid, ip, mac, rssi, error}
+    VERSION: ClassVar[dict] = {"AtoS_v": 0}   # → StoA_v: firmware version string (e.g. "1.2.0")
+    LIGHT_READ: ClassVar[dict] = {"AtoS_l_r": 0} # → StoA_l_r: light state (0=off, 1=on)
+    SERIAL: ClassVar[dict] = {"AtoS_get_serial": 0}  # → StoA_serial: serial number string
+    NAME_READ: ClassVar[dict] = {"AtoS_name_r": 0}      # → StoA_name_r: device name string
+    TTC_READ: ClassVar[dict] = {"AtoS_ttc_r": 0}       # → StoA_ttc_r: time-to-close minutes (0=disabled)
+    BUZZER_READ: ClassVar[dict] = {"AtoS_buzzer_r": 0}    # → StoA_buzzer_r: buzzer state string
+    GPS_READ: ClassVar[dict] = {"AtoS_gps_req": 0}     # → StoA_gps: {lat, lng} or 0 if unavailable
+    WIFI_READ: ClassVar[dict] = {"AtoS_wifi_ap": 0}     # → StoA_wifi_ap: {ssid, ip, mac, rssi, error}
     # Commands found in binary / confirmed in STATUS dump (payload value TBC)
-    SENSOR_PRESENCE  = {"AtoS_sensor": 0, "command": 0}  # → StoA_sensor: {error} — error:2=no sensor, error:0=paired
-    SENSOR_READINGS  = {"AtoS_sensor": 0, "command": 7}  # → StoA_sensor: {temperature_val, humidity_val, battery_val, last_update}
+    SENSOR_PRESENCE: ClassVar[dict] = {"AtoS_sensor": 0, "command": 0}  # → StoA_sensor: {error} — error:2=no sensor, error:0=paired
+    SENSOR_READINGS: ClassVar[dict] = {"AtoS_sensor": 0, "command": 7}  # → StoA_sensor: {temperature_val, humidity_val, battery_val, last_update}
                                                           #   units: temperature_val 0.01°C, humidity_val 0.01% (unconfirmed — no live sensor)
                                                           #   produces two responses: data packet + {"state":9} (discard)
-    SENSOR_METADATA  = {"AtoS_sensor": 0, "command": 6}  # → StoA_sensor: {name, manufacturer, model, serial_num, fw/sw/hw_rev}
-    SENSOR_FULL      = {"AtoS_sensor": 0, "command": 8}  # → StoA_sensor: readings + metadata combined (commands 6+7)
-    VENTILATION_READ = {"AtoS_ventilation": 0}  # → StoA_ventilation: runtime state + config
-    WEATHER_READ  = {"AtoS_weather": 0}     # → StoA_weather: {humidity (0.01%), temperature (0.01°C), last_update}
-    IME_LEARN_READ = {"AtoS_req_ime_learn": 0}  # → StoA_ime_learn: {open, close} (1=learned)
+    SENSOR_METADATA: ClassVar[dict] = {"AtoS_sensor": 0, "command": 6}  # → StoA_sensor: {name, manufacturer, model, serial_num, fw/sw/hw_rev}
+    SENSOR_FULL: ClassVar[dict] = {"AtoS_sensor": 0, "command": 8}  # → StoA_sensor: readings + metadata combined (commands 6+7)
+    VENTILATION_READ: ClassVar[dict] = {"AtoS_ventilation": 0}  # → StoA_ventilation: runtime state + config
+    WEATHER_READ: ClassVar[dict] = {"AtoS_weather": 0}     # → StoA_weather: {humidity (0.01%), temperature (0.01°C), last_update}
+    IME_LEARN_READ: ClassVar[dict] = {"AtoS_req_ime_learn": 0}  # → StoA_ime_learn: {open, close} (1=learned)
 
 
 # Door position enum (DoorPosition) from binary string table, sequential from 0.
@@ -99,7 +99,7 @@ def _sigv4_headers(hostname: str, region: str,
     Uses header-based authentication (not query params).
     Service: iotdata  (discovered working service name for this endpoint).
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     amz_date   = now.strftime("%Y%m%dT%H%M%SZ")
     date_stamp = now.strftime("%Y%m%d")
 
@@ -369,7 +369,7 @@ class MaveoIoTClient:
         try:
             data = await asyncio.wait_for(self._ws.recv(), timeout=timeout)
             return _parse_mqtt_packet(data)
-        except (asyncio.TimeoutError, websockets.exceptions.ConnectionClosed):
+        except (TimeoutError, websockets.exceptions.ConnectionClosed):
             return None
 
     async def ping(self) -> bool:
