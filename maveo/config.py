@@ -18,6 +18,10 @@ class Config:
     api_admin_url: str
     api_user_url: str
     iot_hostname: str
+    # Endpoint overrides. None keeps the AWS default endpoints; the tests point
+    # them at local fake servers.
+    cognito_endpoint_url: str | None = None
+    iot_url: str | None = None
 
 
 _CONFIGS = {

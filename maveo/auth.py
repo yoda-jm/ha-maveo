@@ -32,7 +32,11 @@ def authenticate(username: str, password: str, config: Config) -> AuthResult:
     1. Cognito USER_PASSWORD_AUTH -> tokens
     2. Cognito Identity Pool -> identity_id + AWS credentials
     """
-    cognito_idp = boto3.client("cognito-idp", region_name=config.aws_region)
+    cognito_idp = boto3.client(
+        "cognito-idp",
+        region_name=config.aws_region,
+        endpoint_url=config.cognito_endpoint_url,
+    )
 
     try:
         response = cognito_idp.initiate_auth(
@@ -53,7 +57,11 @@ def authenticate(username: str, password: str, config: Config) -> AuthResult:
     id_token = auth["IdToken"]
 
     # Exchange ID token for federated AWS credentials
-    cognito_identity = boto3.client("cognito-identity", region_name=config.aws_region)
+    cognito_identity = boto3.client(
+        "cognito-identity",
+        region_name=config.aws_region,
+        endpoint_url=config.cognito_endpoint_url,
+    )
     user_pool_provider = (
         f"cognito-idp.{config.aws_region}.amazonaws.com/{config.user_pool_id}"
     )
