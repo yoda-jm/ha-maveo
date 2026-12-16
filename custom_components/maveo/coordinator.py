@@ -8,9 +8,10 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .auth import AuthResult, authenticate
+from .auth import AuthResult, InvalidCredentials, authenticate, refresh
 from .client import MaveoClient
 from .const import DEVICE_POLL_INTERVAL, DOMAIN
 from .iot import Command, MaveoIoTClient
@@ -107,12 +108,39 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Another coordinator may have refreshed while this one waited.
             if not self._needs_refresh(edata["auth"]):
                 return
-            _LOGGER.debug("Refreshing Maveo AWS credentials")
-            new_auth = await self.hass.async_add_executor_job(
-                authenticate, edata["email"], edata["password"], edata["config"]
-            )
+            new_auth = await self._renew(edata)
             edata["auth"] = new_auth
             edata["client"] = MaveoClient(new_auth, edata["config"])
+
+    async def _renew(self, edata: dict) -> AuthResult:
+        """Renew with the refresh token; sign in with the password if rejected.
+
+        Raises ConfigEntryAuthFailed, which starts Home Assistant's reauth
+        flow, only when the password itself is rejected.
+        """
+        refresh_token = edata["auth"].refresh_token
+        if refresh_token:
+            _LOGGER.debug("Refreshing Maveo AWS credentials with the refresh token")
+            try:
+                return await self.hass.async_add_executor_job(
+                    refresh, refresh_token, edata["config"]
+                )
+            except InvalidCredentials as err:
+                _LOGGER.info("Maveo refresh token rejected (%s); signing in again", err)
+
+        # Don't retry a password Cognito already rejected: each coordinator
+        # would try it again, which can lock the account.
+        if edata.get("password_rejected"):
+            raise ConfigEntryAuthFailed("Maveo password rejected")
+
+        _LOGGER.debug("Signing in to Maveo with the password")
+        try:
+            return await self.hass.async_add_executor_job(
+                authenticate, edata["email"], edata["password"], edata["config"]
+            )
+        except InvalidCredentials as err:
+            edata["password_rejected"] = True
+            raise ConfigEntryAuthFailed(f"Maveo password rejected: {err}") from err
 
     # ------------------------------------------------------------------
     # DataUpdateCoordinator
@@ -121,6 +149,8 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         try:
             await self._refresh_auth_if_needed()
+        except ConfigEntryAuthFailed:
+            raise
         except Exception as err:
             raise UpdateFailed(f"Auth refresh failed: {err}") from err
 

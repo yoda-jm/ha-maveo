@@ -64,17 +64,23 @@ class CognitoPool:
     identity_pool_id: str
 
     def add_user(self, email: str, password: str = PASSWORD) -> None:
-        idp = boto3.client(
-            "cognito-idp", region_name=AWS_REGION, endpoint_url=self.endpoint_url
-        )
-        idp.admin_create_user(
+        self._idp().admin_create_user(
             UserPoolId=self.user_pool_id, Username=email, MessageAction="SUPPRESS"
         )
-        idp.admin_set_user_password(
+        self.set_password(email, password)
+
+    def set_password(self, email: str, password: str) -> None:
+        """Change the password, as the user would in the Maveo app."""
+        self._idp().admin_set_user_password(
             UserPoolId=self.user_pool_id,
             Username=email,
             Password=password,
             Permanent=True,
+        )
+
+    def _idp(self) -> Any:
+        return boto3.client(
+            "cognito-idp", region_name=AWS_REGION, endpoint_url=self.endpoint_url
         )
 
 
