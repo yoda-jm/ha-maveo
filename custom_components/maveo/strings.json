@@ -43,6 +43,9 @@
     "cover": {
       "garage_door": {"name": "Garage door"}
     },
+    "button": {
+      "ventilate": {"name": "Ventilate"}
+    },
     "light": {
       "garage_light": {"name": "Light"}
     },
