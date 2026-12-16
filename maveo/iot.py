@@ -328,7 +328,7 @@ class MaveoIoTClient:
             session_token = self._auth.session_token,
         )
         self._ws = await websockets.connect(
-            f"wss://{self._config.iot_hostname}/mqtt",
+            self._config.iot_url or f"wss://{self._config.iot_hostname}/mqtt",
             subprotocols=["mqtt"],
             additional_headers=headers,
             open_timeout=15,
