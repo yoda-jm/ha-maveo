@@ -19,6 +19,7 @@ from pytest_homeassistant_custom_component.components.diagnostics import (
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
 from custom_components.maveo.const import DOMAIN, GUEST_POLL_INTERVAL
+from custom_components.maveo.coordinator import _MISSED_POLLS_BEFORE_OFFLINE
 
 from .conftest import add_entry_via_flow
 from .fakes import DEVICE_ID, EMAIL, PASSWORD, FakeMaveoApi, FakeStick
@@ -72,6 +73,7 @@ async def test_diagnostics_redact_secrets(
     assert device["state"]["last_update_success"] is True
     assert device["state"]["last_error"] is None
     assert device["last_mqtt_error"] is None
+    assert device["missed_polls"] == 0
     assert device["state"]["data"]["door_position"] == 4
     assert device["state"]["data"]["is_bluefi"] is False
     assert device["guests"]["data"][0]["user_id"] == "guest-0001"
@@ -89,15 +91,19 @@ async def test_diagnostics_show_why_a_stick_is_unavailable(
     await add_entry_via_flow(hass)
     stick.reachable = False
     cloud.fail_with = 503
-    async_fire_time_changed(
-        hass, dt_util.utcnow() + timedelta(seconds=GUEST_POLL_INTERVAL + 1)
-    )
-    await hass.async_block_till_done(wait_background_tasks=True)
+    # The device shows offline after a few polls in a row without an answer.
+    now = dt_util.utcnow()
+    for poll in range(1, _MISSED_POLLS_BEFORE_OFFLINE + 1):
+        async_fire_time_changed(
+            hass, now + timedelta(seconds=poll * (GUEST_POLL_INTERVAL + 1))
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     diag = await diagnostics(hass, hass_client)
 
     device = diag["devices"][DEVICE_ID]
     assert device["state"]["data"]["online"] is False
+    assert device["missed_polls"] >= _MISSED_POLLS_BEFORE_OFFLINE
     assert "HTTP 503" in device["last_mqtt_error"]
     assert device["guests"]["last_update_success"] is False
     assert "HTTP 503" in device["guests"]["last_error"]

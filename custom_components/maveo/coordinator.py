@@ -36,6 +36,17 @@ _READ_COMMANDS = [
 # How long to wait for the reply to one read command.
 _REPLY_TIMEOUT = 3.0
 
+# Polls in a row without a door status before the device shows offline.
+# Until then the last known values are kept (#14).
+_MISSED_POLLS_BEFORE_OFFLINE = 3
+
+# Readings of the indoor sensor, dropped when the sensor is no longer paired.
+_HT_READINGS = (
+    "ht_temperature", "ht_humidity", "ht_battery", "ht_name",
+    "ht_manufacturer", "ht_model", "ht_serial", "ht_firmware_rev",
+    "ht_software_rev", "ht_hardware_rev", "ht_last_update",
+)
+
 _EMPTY: dict[str, Any] = {
     "online":              False,
     "is_bluefi":           None,
@@ -86,6 +97,8 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.device_id = device_id
         # Why the last MQTT poll failed, if it did; shown in diagnostics.
         self.last_mqtt_error: str | None = None
+        # Polls in a row that got no door status.
+        self.missed_polls = 0
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -161,16 +174,13 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         edata = self._edata()
 
-        result = dict(_EMPTY)
-
         # The cloud "status" endpoint reports the last AWS IoT lifecycle event
         # (e.g. SERVER_INITIATED_DISCONNECT) and can claim the device is
         # disconnected while it still answers over MQTT. So we don't gate on it;
         # we probe the device directly and treat a real MQTT response as online.
+        fresh: dict[str, Any] = {}
         try:
-            result.update(
-                await self._fetch_mqtt_state(edata["auth"], edata["config"])
-            )
+            fresh = await self._fetch_mqtt_state(edata["auth"], edata["config"])
         except Exception as err:  # noqa: BLE001 - device shows offline, poll continues
             _LOGGER.warning(
                 "MQTT state fetch failed for %s: %s", self.device_id, err
@@ -179,7 +189,40 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             self.last_mqtt_error = None
 
-        result["online"] = result.get("door_position") is not None
+        return self._merge(fresh)
+
+    def _merge(self, fresh: dict[str, Any]) -> dict[str, Any]:
+        """Lay this poll's values over the last known ones.
+
+        A read the stick did not answer keeps its last value instead of going
+        unknown. A poll without a door status keeps the device online with
+        its last values, until _MISSED_POLLS_BEFORE_OFFLINE polls in a row
+        missed it (#14).
+        """
+        result = dict(_EMPTY)
+        if self.data:
+            result.update(self.data)
+        result.update(fresh)
+        if fresh.get("ht_sensor_paired") is False:
+            for key in _HT_READINGS:
+                result[key] = None
+
+        if fresh.get("door_position") is not None:
+            self.missed_polls = 0
+            result["online"] = True
+        else:
+            self.missed_polls += 1
+            was_online = bool(self.data and self.data.get("online"))
+            result["online"] = (
+                was_online and self.missed_polls < _MISSED_POLLS_BEFORE_OFFLINE
+            )
+            if result["online"]:
+                _LOGGER.debug(
+                    "No door status from %s (%d poll(s) in a row); keeping the "
+                    "last known state",
+                    self.device_id,
+                    self.missed_polls,
+                )
         return result
 
     async def _fetch_mqtt_state(self, auth: AuthResult, config) -> dict[str, Any]:
@@ -199,9 +242,14 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 d = pkt["json"]
                 _store_reply(d, updates)
                 if "StoA_s" in d:
+                    # The stick type is known only once its status came.
+                    updates["is_bluefi"] = is_bluefi
                     break
                 is_bluefi = True
-            updates["is_bluefi"] = is_bluefi
+            if "is_bluefi" not in updates:
+                # No door status: the stick is not answering. Don't wait
+                # 3 s more for each read; the last known values are kept.
+                return updates
 
             for cmd, reply_key in _READ_COMMANDS:
                 await _request(iot, cmd, reply_key, updates)
