@@ -86,13 +86,25 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _edata(self) -> dict:
         return self.hass.data[DOMAIN][self._entry.entry_id]
 
-    async def _refresh_auth_if_needed(self) -> None:
-        auth: AuthResult = self._edata()["auth"]
+    @staticmethod
+    def _needs_refresh(auth: AuthResult) -> bool:
         expiry = auth.expiration
         if not expiry.tzinfo:
             expiry = expiry.replace(tzinfo=UTC)
-        if expiry < datetime.now(UTC) + timedelta(minutes=10):
-            edata = self._edata()
+        return expiry < datetime.now(UTC) + timedelta(minutes=10)
+
+    async def _refresh_auth_if_needed(self) -> None:
+        edata = self._edata()
+        if not self._needs_refresh(edata["auth"]):
+            return
+
+        # The coordinators of one account share its login. Without the lock,
+        # several of them notice the expiry on the same poll tick and each
+        # runs a full Cognito login concurrently (#7).
+        async with edata["auth_lock"]:
+            # Another coordinator may have refreshed while this one waited.
+            if not self._needs_refresh(edata["auth"]):
+                return
             _LOGGER.debug("Refreshing Maveo AWS credentials")
             new_auth = await self.hass.async_add_executor_job(
                 authenticate, edata["email"], edata["password"], edata["config"]
