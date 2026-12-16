@@ -32,11 +32,25 @@ import asyncio
 import getpass
 import os
 import sys
+from datetime import UTC
 
-from maveo import (authenticate, get_config, Command, MaveoClient, MaveoIoTClient,
-                   Region, RIGHTS_ADMIN, RIGHTS_RESTRICTED, decode_guest_link,
-                   get_installation_token, fetch_remote_config, FirebaseError,
-                   MaveoProClient, MaveoProError, DOOR_POSITION_NAMES)
+from maveo import (
+    DOOR_POSITION_NAMES,
+    RIGHTS_ADMIN,
+    RIGHTS_RESTRICTED,
+    Command,
+    FirebaseError,
+    MaveoClient,
+    MaveoIoTClient,
+    MaveoProClient,
+    MaveoProError,
+    Region,
+    authenticate,
+    decode_guest_link,
+    fetch_remote_config,
+    get_config,
+    get_installation_token,
+)
 from maveo.auth import AuthError
 from maveo.client import APIError, Device
 
@@ -308,6 +322,7 @@ def cmd_control(config, device_id: str, action: str, listen: float):
 def cmd_raw(config, device_id: str, payload: str, listen: float, topic: str | None):
     """Send a raw JSON payload to the device command topic and print all responses."""
     import json as _json
+
     from maveo.iot import _mqtt_publish_packet
 
     try:
@@ -457,7 +472,7 @@ def _bugreport_device(client, auth, config, device: "Device", redact: bool, verb
             f"Session   : {session_display}",
         ]
         online = status.is_online
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - report the error and keep going
         lines.append(f"ERROR fetching status: {e}")
         online = False
 
@@ -478,7 +493,7 @@ def _bugreport_device(client, auth, config, device: "Device", redact: bool, verb
 
     try:
         results = asyncio.run(_run())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - report the error and keep going
         lines.append(f"ERROR fetching IoT data: {e}")
         return lines
 
@@ -533,7 +548,7 @@ def _bugreport_device(client, auth, config, device: "Device", redact: bool, verb
 def cmd_bugreport(config, device_id: str | None, redact: bool, verbose: bool):
     """Collect all available device info into a single pasteable bug report."""
     import importlib.metadata
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     auth = _login(config)
     client = MaveoClient(auth, config)
@@ -550,17 +565,17 @@ def cmd_bugreport(config, device_id: str | None, redact: bool, verbose: bool):
             )
             with open(_manifest) as _f:
                 version = _json.load(_f).get("version", "unknown")
-        except Exception:
+        except Exception:  # noqa: BLE001 - report the error and keep going
             version = "unknown"
 
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     if device_id:
         devices = [Device(id=device_id, name=device_id, device_type="unknown")]
     else:
         try:
             devices = client.list_devices()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - report the error and keep going
             print(f"ERROR listing devices: {e}", file=sys.stderr)
             sys.exit(1)
 

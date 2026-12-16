@@ -31,7 +31,7 @@ _REMOVE_SCHEMA = vol.Schema(
 
 
 def _find_entry_data(hass: HomeAssistant, device_id: str) -> dict | None:
-    for entry_id, data in hass.data.get(DOMAIN, {}).items():
+    for data in hass.data.get(DOMAIN, {}).values():
         if device_id in data.get("devices", {}):
             return data
     return None
@@ -60,7 +60,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             guest = await hass.async_add_executor_job(
                 client.add_guest_user, device_id, ttl_hours * 3600, rights
             )
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - log the failure, don't crash the action
             _LOGGER.error("create_guest failed: %s", err)
             return
 
@@ -78,7 +78,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                     location_name=name, latitude=lat, longitude=lng,
                 )
             )
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - log the failure, don't crash the action
             _LOGGER.error("Guest link generation failed: %s", err)
             link = ""
 
@@ -122,7 +122,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             await hass.async_add_executor_job(
                 client.remove_guest_user, device_id, user_id
             )
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - log the failure, don't crash the action
             _LOGGER.error("remove_guest failed: %s", err)
             return
 

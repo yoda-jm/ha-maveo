@@ -29,10 +29,10 @@ class MaveoGarageLight(CoordinatorEntity[MaveoDeviceCoordinator], LightEntity):
     _attr_translation_key = "garage_light"
     _attr_icon = "mdi:lightbulb"
     _attr_color_mode = ColorMode.ONOFF
-    _attr_supported_color_modes = {ColorMode.ONOFF}
 
     def __init__(self, coordinator: MaveoDeviceCoordinator, device) -> None:
         super().__init__(coordinator)
+        self._attr_supported_color_modes = {ColorMode.ONOFF}
         self._attr_unique_id = f"{coordinator.device_id}_light"
         self._attr_device_info = {
             "identifiers": {(DOMAIN, coordinator.device_id)},
