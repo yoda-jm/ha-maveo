@@ -16,11 +16,17 @@ from .coordinator import MaveoDeviceCoordinator
 from .iot import (
     DOOR_CLOSED,
     DOOR_CLOSING,
+    DOOR_INTERMEDIATE_CLOSED,
+    DOOR_INTERMEDIATE_OPEN,
     DOOR_OPENING,
     DOOR_POSITION_NAMES,
     DOOR_STOPPED,
     Command,
 )
+
+# Positions between the end stops: stopped mid-travel, or at a learned
+# intermediate position (6 is where the ventilation command goes).
+_BETWEEN_END_STOPS = (DOOR_STOPPED, DOOR_INTERMEDIATE_OPEN, DOOR_INTERMEDIATE_CLOSED)
 
 
 async def async_setup_entry(
@@ -59,10 +65,20 @@ class MaveoGarageDoor(CoordinatorEntity[MaveoDeviceCoordinator], CoverEntity):
 
     @property
     def is_closed(self) -> bool | None:
+        # Home Assistant reports a cover that is not closed as "open", even
+        # part-way: a door stopped mid-travel or at an intermediate position
+        # is open. "unknown" is kept for when the stick did not answer (#14).
         pos = (self.coordinator.data or {}).get("door_position")
-        if pos is None or pos == DOOR_STOPPED:
+        if pos is None:
             return None
         return pos == DOOR_CLOSED
+
+    @property
+    def assumed_state(self) -> bool:
+        # Between the end stops the door can go both ways. Without this, the
+        # frontend may grey out Open because the state is "open" (#13, #14).
+        pos = (self.coordinator.data or {}).get("door_position")
+        return pos in _BETWEEN_END_STOPS
 
     @property
     def is_opening(self) -> bool:
