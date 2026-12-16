@@ -8,6 +8,9 @@ from botocore.exceptions import ClientError
 
 from .config import Config
 
+# Cognito error codes meaning the password or refresh token was not accepted.
+_REJECTED_CODES = frozenset({"NotAuthorizedException", "UserNotFoundException"})
+
 
 @dataclass
 class AuthResult:
@@ -26,12 +29,39 @@ class AuthError(Exception):
     pass
 
 
+class InvalidCredentials(AuthError):
+    """Cognito rejected the password or the refresh token."""
+
+
 def authenticate(username: str, password: str, config: Config) -> AuthResult:
     """
     Full Maveo authentication flow:
     1. Cognito USER_PASSWORD_AUTH -> tokens
     2. Cognito Identity Pool -> identity_id + AWS credentials
     """
+    tokens = _initiate_auth(
+        config, "USER_PASSWORD_AUTH", {"USERNAME": username, "PASSWORD": password}
+    )
+    return _federate(tokens, tokens.get("RefreshToken", ""), config)
+
+
+def refresh(refresh_token: str, config: Config) -> AuthResult:
+    """
+    Renew the credentials without the password:
+    1. Cognito REFRESH_TOKEN_AUTH -> new ID and access tokens
+    2. Cognito Identity Pool -> identity_id + AWS credentials
+
+    Raises InvalidCredentials when the refresh token has expired or was
+    revoked; sign in again with authenticate() then.
+    """
+    tokens = _initiate_auth(
+        config, "REFRESH_TOKEN_AUTH", {"REFRESH_TOKEN": refresh_token}
+    )
+    # Cognito does not rotate the refresh token unless rotation is enabled.
+    return _federate(tokens, tokens.get("RefreshToken") or refresh_token, config)
+
+
+def _initiate_auth(config: Config, flow: str, parameters: dict) -> dict:
     cognito_idp = boto3.client(
         "cognito-idp",
         region_name=config.aws_region,
@@ -41,22 +71,23 @@ def authenticate(username: str, password: str, config: Config) -> AuthResult:
     try:
         response = cognito_idp.initiate_auth(
             ClientId=config.client_id,
-            AuthFlow="USER_PASSWORD_AUTH",
-            AuthParameters={
-                "USERNAME": username,
-                "PASSWORD": password,
-            },
+            AuthFlow=flow,
+            AuthParameters=parameters,
         )
     except ClientError as e:
-        raise AuthError(f"Login failed: {e.response['Error']['Message']}") from e
+        error = e.response["Error"]
+        cls = InvalidCredentials if error["Code"] in _REJECTED_CODES else AuthError
+        raise cls(f"Login failed: {error['Message']}") from e
 
     if "AuthenticationResult" not in response:
         raise AuthError(f"Unexpected challenge: {response.get('ChallengeName')}")
 
-    auth = response["AuthenticationResult"]
-    id_token = auth["IdToken"]
+    return response["AuthenticationResult"]
 
-    # Exchange ID token for federated AWS credentials
+
+def _federate(tokens: dict, refresh_token: str, config: Config) -> AuthResult:
+    """Exchange the ID token for federated AWS credentials."""
+    id_token = tokens["IdToken"]
     cognito_identity = boto3.client(
         "cognito-identity",
         region_name=config.aws_region,
@@ -85,9 +116,9 @@ def authenticate(username: str, password: str, config: Config) -> AuthResult:
 
     creds = creds_resp["Credentials"]
     return AuthResult(
-        access_token=auth["AccessToken"],
+        access_token=tokens["AccessToken"],
         id_token=id_token,
-        refresh_token=auth.get("RefreshToken", ""),
+        refresh_token=refresh_token,
         identity_id=identity_id,
         access_key_id=creds["AccessKeyId"],
         secret_key=creds["SecretKey"],
