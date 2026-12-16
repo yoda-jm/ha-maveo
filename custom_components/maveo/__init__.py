@@ -6,9 +6,9 @@ import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
-from .auth import AuthError, authenticate
+from .auth import AuthError, InvalidCredentials, authenticate
 from .client import APIError, MaveoClient
 from .config import Region, get_config
 from .const import DOMAIN, PLATFORMS
@@ -30,6 +30,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         auth = await hass.async_add_executor_job(
             authenticate, email, password, config
         )
+    except InvalidCredentials as err:
+        raise ConfigEntryAuthFailed(f"Maveo password rejected: {err}") from err
     except AuthError as err:
         raise ConfigEntryNotReady(f"Authentication failed: {err}") from err
 

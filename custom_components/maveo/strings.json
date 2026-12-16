@@ -12,6 +12,13 @@
         "data_description": {
           "region": "EU for Europe, US for North America"
         }
+      },
+      "reauth_confirm": {
+        "title": "Maveo password changed",
+        "description": "The Maveo cloud no longer accepts the password of {email}. Enter its current password.",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -19,7 +26,8 @@
       "cannot_connect": "Cannot connect to Maveo cloud"
     },
     "abort": {
-      "already_configured": "This account is already configured"
+      "already_configured": "This account is already configured",
+      "reauth_successful": "Password updated"
     }
   },
   "entity": {
