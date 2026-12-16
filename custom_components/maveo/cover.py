@@ -43,7 +43,9 @@ class MaveoGarageDoor(CoordinatorEntity[MaveoDeviceCoordinator], CoverEntity):
     """Maveo garage door."""
 
     _attr_device_class = CoverDeviceClass.GARAGE
-    _attr_supported_features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
+    _attr_supported_features = (
+        CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
+    )
     _attr_has_entity_name = True
     _attr_translation_key = "garage_door"
 
@@ -102,3 +104,8 @@ class MaveoGarageDoor(CoordinatorEntity[MaveoDeviceCoordinator], CoverEntity):
 
     async def async_close_cover(self, **kwargs) -> None:
         await self.coordinator.async_send_command(Command.GARAGE_CLOSE)
+
+    async def async_stop_cover(self, **kwargs) -> None:
+        # AtoS_g 0 stops a moving door in either direction; sent to a door at
+        # rest it does nothing (#1). 473248b removed it on a wrong reading.
+        await self.coordinator.async_send_command(Command.GARAGE_STOP)
