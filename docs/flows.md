@@ -175,8 +175,8 @@ Door position codes (`StoA_s`):
 | 2 | Closing *(confirmed live)* |
 | 3 | Open *(confirmed live)* |
 | 4 | Closed *(confirmed live)* |
-| 5 | IntermediateOpen *(from binary, not observed in practice)* |
-| 6 | IntermediateClosed *(from binary, not observed in practice)* |
+| 5 | IntermediateOpen *(reached from the wall button — PR #13)* |
+| 6 | IntermediateClosed *(ventilation position, after `{"AtoS_g": 3}` — confirmed live)* |
 
 CLI shortcut: `python cli.py info <device_id>` — fetches all read commands and
 displays them formatted.

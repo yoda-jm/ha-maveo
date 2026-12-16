@@ -21,6 +21,7 @@ Control your **Marantec Maveo** garage door stick from Home Assistant.
 | Entity | Description |
 |--------|-------------|
 | **Cover** — Garage door | Open, close, stop; live position (open / closed / opening / closing) |
+| **Button** — Ventilate | Move the door to its ventilation position. Not created when the drive reports no learned intermediate OPEN position; refused while the door is fully open |
 | **Light** — Garage light | Turn on/off, live state |
 | **Binary sensor** — Connectivity | Cloud connection status |
 | **Sensor** — Firmware | Stick firmware version |
