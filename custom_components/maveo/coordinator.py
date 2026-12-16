@@ -78,6 +78,8 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._entry = entry
         self.device_id = device_id
+        # Why the last MQTT poll failed, if it did; shown in diagnostics.
+        self.last_mqtt_error: str | None = None
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -138,6 +140,9 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning(
                 "MQTT state fetch failed for %s: %s", self.device_id, err
             )
+            self.last_mqtt_error = f"{type(err).__name__}: {err}"
+        else:
+            self.last_mqtt_error = None
 
         result["online"] = result.get("door_position") is not None
         return result
