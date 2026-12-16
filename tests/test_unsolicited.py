@@ -58,3 +58,29 @@ async def test_pushed_light_state_latest_wins(
     assert state(hass, "light.garage_light") == light
     assert state(hass, "sensor.garage_time_to_close") == "5"
     assert state(hass, "sensor.garage_firmware") == "1.2.0"
+
+
+async def test_unanswered_request_only_loses_its_value(
+    hass: HomeAssistant, cloud: FakeMaveoApi, stick: FakeStick
+) -> None:
+    """After 3 s without its reply, the poll moves on to the next request."""
+    del stick.replies["AtoS_v"]
+    await add_entry_via_flow(hass)
+
+    assert state(hass, "sensor.garage_firmware") == "unknown"
+    assert state(hass, "light.garage_light") == "on"
+    assert state(hass, "sensor.garage_time_to_close") == "5"
+    assert state(hass, "sensor.garage_wifi_signal") == "-61"
+    assert state(hass, "cover.garage_garage_door") == "closed"
+
+
+async def test_late_reply_is_still_stored(
+    hass: HomeAssistant, cloud: FakeMaveoApi, stick: FakeStick
+) -> None:
+    """A reply that comes after its request timed out is kept by its key."""
+    del stick.replies["AtoS_v"]
+    stick.pushes["AtoS_l_r"] = [{"StoA_v": "1.2.0"}]
+    await add_entry_via_flow(hass)
+
+    assert state(hass, "sensor.garage_firmware") == "1.2.0"
+    assert state(hass, "light.garage_light") == "on"
