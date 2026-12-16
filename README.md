@@ -116,6 +116,26 @@ python cli.py bugreport
 Sensitive fields (serial number, MAC address, IP address, GPS coordinates, session UUID) are
 redacted by default. Add `--no-redact` only if you are comfortable sharing them.
 
+### Tests
+
+The tests run Home Assistant with the integration against local fakes, so no
+Maveo account, stick or door is needed and nothing moves a real door:
+
+- Cognito (login and AWS credentials) is a [moto](https://github.com/getmoto/moto) server;
+- the REST admin API is a local aiohttp server;
+- the stick is a local MQTT-over-WebSocket server that answers like a Connect
+  or BlueFi stick and records the commands it receives.
+
+```bash
+python3.14 -m venv .venv && source .venv/bin/activate
+pip install -r requirements_test.txt
+pytest
+```
+
+The fakes are adapted from the ones Mark Wallsgrove
+([@markwallsgrove](https://github.com/markwallsgrove)) wrote in
+[#17](https://github.com/yoda-jm/ha-maveo/pull/17).
+
 ---
 
 ## Disclaimer

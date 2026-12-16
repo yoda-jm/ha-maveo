@@ -1,0 +1,11 @@
+# Test dependencies. Runtime requirements come from custom_components/maveo/manifest.json.
+pytest-homeassistant-custom-component==0.13.375
+moto[server,cognitoidp,cognitoidentity]==5.2.5
+hypothesis==6.177.0
+# manifest.json requirements
+boto3==1.45.1
+pycryptodome==4.8.0
+websockets==17.4
+qrcode[pil]==8.3
+# Needed by Home Assistant's camera component, which the camera platform imports.
+PyTurboJPEG==1.8.3
