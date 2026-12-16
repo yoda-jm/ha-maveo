@@ -51,6 +51,9 @@ async def async_get_config_entry_diagnostics(
                 "last_mqtt_error": _mqtt_error(
                     edata["coordinators"].get(device_id), secrets
                 ),
+                "missed_polls": getattr(
+                    edata["coordinators"].get(device_id), "missed_polls", None
+                ),
                 "guests": _coordinator(
                     edata["guest_coordinators"].get(device_id), secrets
                 ),

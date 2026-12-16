@@ -1,17 +1,24 @@
-"""Availability when the stick or AWS IoT misbehaves (issues #4, #7, #14, #15)."""
+"""Availability when the stick or AWS IoT misbehaves (issues #4, #7, #14, #15).
+
+A poll without a door status keeps the last known state; the device shows
+offline only after _MISSED_POLLS_BEFORE_OFFLINE polls in a row (#14).
+"""
 
 from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.maveo.const import DEVICE_POLL_INTERVAL
+from custom_components.maveo.coordinator import _MISSED_POLLS_BEFORE_OFFLINE
 
-from .fakes import FakeStick
+from .conftest import add_entry_via_flow
+from .fakes import HT_SENSOR_REPLY, FakeMaveoApi, FakeStick
 
 COVER = "cover.garage_garage_door"
 CONNECTIVITY = "binary_sensor.garage_cloud_connectivity"
@@ -31,39 +38,99 @@ def state(hass: HomeAssistant, entity_id: str) -> str:
     return current.state
 
 
-async def test_unreachable_stick_then_recovery(
-    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+def _unreachable(stick: FakeStick) -> None:
+    stick.reachable = False
+
+
+def _refused(stick: FakeStick) -> None:
+    stick.connack_code = 5  # not authorized
+
+
+def _silent(stick: FakeStick) -> None:
+    """Accepts the connection but never answers the status (issue #15)."""
+    del stick.replies["AtoS_s"]
+
+
+@pytest.mark.parametrize("fault", [_unreachable, _refused, _silent])
+async def test_missed_polls_keep_last_state_then_go_offline(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick, fault
 ) -> None:
     assert state(hass, COVER) == "closed"
 
-    stick.reachable = False
+    fault(stick)
+    for _ in range(_MISSED_POLLS_BEFORE_OFFLINE - 1):
+        await next_poll(hass)
+        assert state(hass, COVER) == "closed"
+        assert state(hass, CONNECTIVITY) == "on"
+        assert state(hass, "sensor.garage_firmware") == "1.2.0"
+
     await next_poll(hass)
     assert state(hass, COVER) == "unavailable"
     assert state(hass, CONNECTIVITY) == "off"
 
+
+async def test_recovery_after_going_offline(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    stick.reachable = False
+    for _ in range(_MISSED_POLLS_BEFORE_OFFLINE):
+        await next_poll(hass)
+    assert state(hass, COVER) == "unavailable"
+
     stick.reachable = True
+    stick.replies["AtoS_s"] = {"StoA_s": 3}
     await next_poll(hass)
-    assert state(hass, COVER) == "closed"
+    assert state(hass, COVER) == "open"
     assert state(hass, CONNECTIVITY) == "on"
 
 
-async def test_refused_mqtt_connection_is_unavailable(
+async def test_one_answered_poll_resets_the_count(
     hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
 ) -> None:
-    stick.connack_code = 5  # not authorized
-    await next_poll(hass)
+    for _ in range(2):
+        stick.reachable = False
+        for _ in range(_MISSED_POLLS_BEFORE_OFFLINE - 1):
+            await next_poll(hass)
+        stick.reachable = True
+        await next_poll(hass)
+        assert state(hass, COVER) == "closed"
+
+
+async def test_unreachable_at_startup_is_unavailable(
+    hass: HomeAssistant, cloud: FakeMaveoApi, stick: FakeStick
+) -> None:
+    """With no state known yet, there is nothing to keep."""
+    stick.reachable = False
+    await add_entry_via_flow(hass)
 
     assert state(hass, COVER) == "unavailable"
+    assert state(hass, CONNECTIVITY) == "off"
 
 
-async def test_silent_stick_is_unavailable(
+async def test_unanswered_read_keeps_its_last_value(
     hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
 ) -> None:
-    """A stick that accepts the connection but never answers the status.
-
-    Issue #15 describes a stick that only answers ~20 s after connect.
-    """
-    del stick.replies["AtoS_s"]
+    del stick.replies["AtoS_v"]
+    stick.replies["AtoS_l_r"] = {"StoA_l_r": 0}
     await next_poll(hass)
 
-    assert state(hass, COVER) == "unavailable"
+    assert state(hass, "sensor.garage_firmware") == "1.2.0"
+    # The values that were answered are updated as usual.
+    assert state(hass, "light.garage_light") == "off"
+
+
+async def test_unpaired_indoor_sensor_drops_its_readings(
+    hass: HomeAssistant, cloud: FakeMaveoApi, stick: FakeStick
+) -> None:
+    stick.ht_sensor = dict(HT_SENSOR_REPLY)
+    await add_entry_via_flow(hass)
+    assert state(hass, "sensor.garage_indoor_temperature") == "21.5"
+
+    stick.ht_sensor = None
+    await next_poll(hass)
+
+    assert state(hass, "sensor.garage_indoor_sensor") == "not paired"
+    assert state(hass, "sensor.garage_indoor_temperature") == "unavailable"
+    assert "temperature" not in hass.states.get(
+        "sensor.garage_indoor_sensor"
+    ).attributes

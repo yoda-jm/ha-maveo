@@ -71,10 +71,17 @@ at it on mobile to import the key.
 
 ### Device coordinator (`MaveoDeviceCoordinator`) — 30 s
 
-1. REST `status` → check `CONNECTED / DISCONNECTED`
-2. If online: open MQTT WebSocket, send all 9 read commands, collect responses, close
-3. If offline: return cached state with `online = False`
-4. Auto-refresh AWS temp credentials (via re-auth) when they expire within 10 min
+1. Auto-refresh AWS temp credentials when they expire within 10 min
+2. Open the MQTT WebSocket and send the status request. The REST `status`
+   is not used: it can say `DISCONNECTED` while the stick answers over MQTT.
+3. If the door status came, send the 9 read commands; each reply is matched
+   to its request by key, with 3 s per request. Then close.
+4. Lay the new values over the last known ones: a read that got no reply
+   keeps its last value. An indoor sensor that is no longer paired drops its
+   readings.
+5. `online` is true while a door status came. A poll without one keeps the
+   last known state; the device shows offline only after 3 polls in a row
+   without a door status (about 1.5 min). Diagnostics show `missed_polls`.
 
 The MQTT session is open for ~3 s × 9 commands, then closed so the stick
 reclaims its own session.  After every command sent by the user, a 2 s wait
