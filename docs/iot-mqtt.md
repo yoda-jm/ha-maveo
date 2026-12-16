@@ -108,7 +108,7 @@ Responses arrive on `{device_id}/rsp`.
 
 ### Actions
 
-All garage commands return `{"StoA_g_r": 1}` as an acknowledgement (not an error).
+All garage commands return `{"StoA_g_r": 1}` as an acknowledgement (not an error). It also comes for STOP sent to a door at rest, so it only means the command was received, not that the door moved.
 
 | Action | Payload | Notes |
 |---|---|---|
@@ -310,6 +310,49 @@ Note: `StoA_ventilation` command:0 is sent twice (device behaviour).
 
 // {"AtoS_vent_state": 0} → no response (not a valid request key)
 ```
+
+
+### Observed 2026-12-16 — STOP tests (maveo connect stick, no intermediate position learned)
+
+Commands sent with `cli.py raw` while the maintainer watched the door.
+
+| Door | Sent | Replies | Door |
+|---|---|---|---|
+| Closed (`StoA_s` 4) | `{"AtoS_g": 0}` | `{"StoA_g_r":1}`, then `{"StoA_l_r":1}`; status still 4 | did not move |
+| Fully open (`StoA_s` 3) | `{"AtoS_g": 0}` | `{"StoA_g_r":1}`; status still 3 after 8 s | did not move |
+| Closing (`StoA_s` 2) | `{"AtoS_g": 0}` 3.4 s after close | `{"StoA_g_r":1}`, then `StoA_s` 0 within 0.3 s; still 0 after 8 s | stopped mid-travel |
+
+- The stick also publishes `StoA_s` on its own at each change of state, without a request.
+- `StoA_l_r: 1` came once, right after the first STOP on the closed door. It is the light
+  read reply key; why it was sent then is not understood.
+
+#### Not proven: early "open" in the slow-down zone, and the drive finishing its travel
+
+Observed once, opening from a door stopped about two thirds up:
+
+- 0.6 s: `StoA_s` 1 (opening). 2.9 s: `StoA_s` 3 (open), although the door was not yet at
+  the top.
+- 3.4 s: STOP sent, acknowledged with `StoA_g_r 1`. The door stopped just below the top, but
+  no `StoA_s` 0 followed: the status stayed 3.
+- A few seconds later the drive moved up on its own, a short distance, to the top end
+  position. Without a STOP, this drive normally just slows down near the top, with no pause.
+
+Hypothesis, not verified: the drive reports "open" as soon as it enters its slow-down zone
+before the end position. A STOP there leaves it just short of the end position, and the drive
+then completes the travel to reach it. If so, Home Assistant shows "open" a second or two
+before the door is really at the top, and a STOP in that zone does not give "stopped".
+
+What the Marantec manual says: Comfort 360/370/380 drives have a configurable slow-down
+before each end position, "Softlauf"
+([operating manual 100485, 04.2016](https://www.marantec.com/files/eba_download.php?file=100485.pdf&vrsn=F),
+level 6 "Variable Geschwindigkeit"): menu 3 "Softlaufposition AUF" sets where the slow-down
+starts before the open position, menu 2 its speed (1–16, default 8); menus 8 and 6 do the same
+for closing. The manual does not describe a stop inside that zone, nor the drive finishing its
+travel afterwards, and no maveo page mentions it.
+
+To check: open from fully closed with no STOP and see whether `StoA_s` 3 also comes before the
+top; then send STOP well before the slow-down (about 1.5 s) and expect `StoA_s` 0, as when
+closing.
 
 ---
 
