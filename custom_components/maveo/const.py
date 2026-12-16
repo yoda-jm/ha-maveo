@@ -6,6 +6,7 @@ CONF_REGION = "region"
 
 PLATFORMS = [
     "cover",
+    "button",
     "light",
     "binary_sensor",
     "sensor",
