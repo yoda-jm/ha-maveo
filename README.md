@@ -107,7 +107,13 @@ python cli.py bugreport --no-redact          # include serial, MAC, IP, GPS, ses
 
 ### Reporting a bug
 
-Run the following command and paste the output into your GitHub issue:
+In Home Assistant, open **Settings > Devices & services > Maveo**, choose
+**Download diagnostics** from the menu and attach the file to your GitHub
+issue. It shows why each stick was last unreachable. Your email, password,
+guest keys, serial numbers, location and Wi-Fi details are redacted.
+
+Without Home Assistant, run the following command and paste the output into
+your GitHub issue:
 
 ```bash
 python cli.py bugreport
