@@ -147,8 +147,8 @@ Actions (no response):
 {"AtoS_l": 1}    // light on
 {"AtoS_l": 0}    // light off
 {"AtoS_g": 1}    // garage open
-{"AtoS_g": 0}    // garage close
-{"AtoS_g": 2}    // garage stop
+{"AtoS_g": 2}    // garage close
+{"AtoS_g": 0}    // garage stop (a moving door; no effect at rest)
 ```
 
 Read commands (response on rsp topic):
