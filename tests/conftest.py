@@ -15,6 +15,7 @@ from aiohttp import web
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from moto.cognitoidentity.models import CognitoIdentityBackend
 from moto.core.base_backend import BackendDict
 from moto.server import ThreadedMotoServer
 from websockets.asyncio.server import serve
@@ -32,6 +33,7 @@ from .fakes import (
     FakeStick,
     create_app,
     create_cognito_pool,
+    issue_aws_lifetime_credentials,
 )
 
 pytest_plugins = "pytest_homeassistant_custom_component"
@@ -50,6 +52,13 @@ def cognito(
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
     monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.setattr(
+        CognitoIdentityBackend,
+        "get_credentials_for_identity",
+        issue_aws_lifetime_credentials(
+            CognitoIdentityBackend.get_credentials_for_identity
+        ),
+    )
     server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
     server.start()
     host, port = server.get_host_and_port()
