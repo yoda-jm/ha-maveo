@@ -177,7 +177,9 @@ STICK_REPLIES: dict[str, dict[str, Any]] = {
     "AtoS_ttc_r": {"StoA_ttc_r": 5},
     "AtoS_buzzer_r": {"StoA_buzzer_r": 0},
     "AtoS_gps_req": {"StoA_gps": 0, "lat": 51.5, "lng": -0.12},
-    "AtoS_wifi_ap": {"ssid": "home", "ip": "192.168.0.50", "mac": "aa:bb", "rssi": -61},
+    "AtoS_wifi_ap": {
+        "StoA_wifi_ap": 0, "ssid": "home", "ip": "192.168.0.50", "mac": "aa:bb", "rssi": -61, "error": 0,
+    },
     "AtoS_req_ime_learn": {"StoA_ime_learn": 0, "open": 1, "close": 0},
     "AtoS_sensor": {"StoA_sensor": 0, "command": 0, "error": 2},
     "AtoS_weather": {"StoA_weather": 0, "temperature": 1234, "humidity": 5600},
@@ -207,7 +209,9 @@ class FakeStick:
     `replies` maps a command key to the stick's answer; remove a key to make
     the stick stay silent on that command. `bluefi` sends a state dump before
     the door status, as a BlueFi stick does. `ht_sensor` answers the indoor
-    sensor commands as a paired sensor. `reachable=False` makes the WebSocket
+    sensor commands as a paired sensor. `pushes` maps a command key to
+    messages the stick sends on its own just before answering it, as it does
+    with StoA_s at each change of door state. `reachable=False` makes the WebSocket
     handshake fail, as when AWS IoT is unreachable. `connack_code` is the MQTT
     CONNACK return code (0 = accepted).
 
@@ -223,6 +227,7 @@ class FakeStick:
         self.connack_code = 0
         self.bluefi = False
         self.ht_sensor: dict[str, Any] | None = None
+        self.pushes: dict[str, list[dict[str, Any]]] = {}
 
     def process_request(self, connection: ServerConnection, request: Any) -> Any:
         """Refuse the WebSocket handshake while the stick is unreachable."""
@@ -255,9 +260,10 @@ class FakeStick:
             device_id = packet["topic"].split("/")[0]
             command: dict[str, Any] = packet["json"]
             self.commands.append(command)
+            pushed = [m for key, msgs in self.pushes.items() if key in command for m in msgs]
             return [
                 iot._mqtt_publish_packet(f"{device_id}/rsp", json.dumps(r).encode())
-                for r in self._answer(command)
+                for r in pushed + self._answer(command)
             ]
         return []
 

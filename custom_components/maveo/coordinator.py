@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -18,18 +19,22 @@ from .iot import Command, MaveoIoTClient
 
 _LOGGER = logging.getLogger(__name__)
 
+# Read commands polled in order, with the key of the reply that answers each.
+# The protocol has no request id: a reply is matched to its request by key.
 _READ_COMMANDS = [
-    ("door_position", Command.STATUS,      "StoA_s"),
-    ("firmware",      Command.VERSION,     "StoA_v"),
-    ("light_on",      Command.LIGHT_READ,  "StoA_l_r"),
-    ("serial",        Command.SERIAL,      "StoA_serial"),
-    ("device_name",   Command.NAME_READ,   "StoA_name_r"),
-    ("ttc_minutes",   Command.TTC_READ,    "StoA_ttc_r"),
-    ("buzzer_on",     Command.BUZZER_READ, "StoA_buzzer_r"),
-    ("gps",           Command.GPS_READ,      None),
-    ("wifi",          Command.WIFI_READ,     None),
-    ("ime",           Command.IME_LEARN_READ, None),
+    (Command.VERSION,        "StoA_v"),
+    (Command.LIGHT_READ,     "StoA_l_r"),
+    (Command.SERIAL,         "StoA_serial"),
+    (Command.NAME_READ,      "StoA_name_r"),
+    (Command.TTC_READ,       "StoA_ttc_r"),
+    (Command.BUZZER_READ,    "StoA_buzzer_r"),
+    (Command.GPS_READ,       "StoA_gps"),
+    (Command.WIFI_READ,      "StoA_wifi_ap"),
+    (Command.IME_LEARN_READ, "StoA_ime_learn"),
 ]
+
+# How long to wait for the reply to one read command.
+_REPLY_TIMEOUT = 3.0
 
 _EMPTY: dict[str, Any] = {
     "online":              False,
@@ -181,89 +186,42 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         updates: dict[str, Any] = {}
         async with MaveoIoTClient(auth, config, self.device_id) as iot:
             await iot.subscribe()
-            for key, cmd, response_key in _READ_COMMANDS:
-                await iot.send(cmd)
 
-                if key == "door_position":
-                    # BlueFi sends a full state dump before StoA_s (which arrives last).
-                    # Connect stick sends only StoA_s.
-                    # Detect stick type by whether we receive any non-StoA_s packet first.
-                    is_bluefi = False
-                    for _ in range(15):
-                        pkt = await iot.receive(timeout=3.0)
-                        if not pkt or "json" not in pkt:
-                            break
-                        d = pkt["json"]
-                        if "StoA_s" in d:
-                            updates["door_position"] = d["StoA_s"]
-                            break
-                        is_bluefi = True
-                    updates["is_bluefi"] = is_bluefi
-                    continue
-
-                pkt = await iot.receive(timeout=3.0)
+            # BlueFi sends a full state dump before StoA_s (which arrives last).
+            # Connect stick sends only StoA_s.
+            # Detect stick type by whether we receive any non-StoA_s packet first.
+            await iot.send(Command.STATUS)
+            is_bluefi = False
+            for _ in range(15):
+                pkt = await iot.receive(timeout=_REPLY_TIMEOUT)
                 if not pkt or "json" not in pkt:
-                    continue
+                    break
                 d = pkt["json"]
+                _store_reply(d, updates)
+                if "StoA_s" in d:
+                    break
+                is_bluefi = True
+            updates["is_bluefi"] = is_bluefi
 
-                if key == "gps":
-                    if d.get("StoA_gps") == 0:
-                        updates["gps_lat"] = d.get("lat")
-                        updates["gps_lng"] = d.get("lng")
-                        if updates["gps_lat"] is not None:
-                            updates["has_gps"] = True
-                elif key == "wifi":
-                    updates["wifi_ssid"] = d.get("ssid")
-                    updates["wifi_ip"]   = d.get("ip")
-                    updates["wifi_mac"]  = d.get("mac")
-                    updates["wifi_rssi"] = d.get("rssi")
-                elif key == "ime":
-                    if "StoA_ime_learn" in d:
-                        updates["ime_open"]  = bool(d.get("open"))
-                        updates["ime_close"] = bool(d.get("close"))
-                elif key == "light_on":
-                    val = d.get(response_key)
-                    if val is not None:
-                        updates["light_on"] = bool(val)
-                elif key == "buzzer_on":
-                    val = d.get(response_key)
-                    if val is not None:
-                        updates["buzzer_on"] = bool(val)
-                elif response_key and response_key in d:
-                    updates[key] = d[response_key]
+            for cmd, reply_key in _READ_COMMANDS:
+                await _request(iot, cmd, reply_key, updates)
 
             # H+T sensor — detect presence first, then fetch readings if paired
-            await iot.send(Command.SENSOR_PRESENCE)
-            pkt = await iot.receive(timeout=3.0)
-            if pkt and "json" in pkt:
-                d = pkt["json"]
-                paired = (
-                    d.get("StoA_sensor") == 0
-                    and d.get("command") == 0
-                    and d.get("error") == 0
-                )
+            presence = await _request(
+                iot, Command.SENSOR_PRESENCE, "StoA_sensor", updates,
+                lambda d: d.get("command") == 0,
+            )
+            if presence is not None:
+                paired = presence.get("StoA_sensor") == 0 and presence.get("error") == 0
                 updates["ht_sensor_paired"] = paired
                 if paired:
-                    # SENSOR_FULL returns readings + metadata in one shot
-                    await iot.send(Command.SENSOR_FULL)
-                    # Two responses arrive: data packet then {"state":9} — stop at data
-                    for _ in range(2):
-                        pkt = await iot.receive(timeout=3.0)
-                        if pkt and "json" in pkt:
-                            d = pkt["json"]
-                            if "temperature_val" in d:
-                                updates["ht_temperature"] = d["temperature_val"] / 100.0
-                                updates["ht_humidity"] = d["humidity_val"] / 100.0
-                                updates["ht_battery"] = d.get("battery_val")
-                                updates["ht_last_update"] = d.get("last_update")
-                                updates["ht_name"] = d.get("name") or None
-                                updates["ht_manufacturer"] = d.get("manufacturer") or None
-                                updates["ht_model"] = d.get("model") or None
-                                updates["ht_serial"] = d.get("serial_num") or None
-                                updates["ht_firmware_rev"] = d.get("firmware_rev") or None
-                                updates["ht_software_rev"] = d.get("software_rev") or None
-                                updates["ht_hardware_rev"] = d.get("hardware_rev") or None
-                                break
+                    # SENSOR_FULL returns readings + metadata in one shot, then a
+                    # {"state":9} packet, which is left unread.
+                    d = await _request(
+                        iot, Command.SENSOR_FULL, "temperature_val", updates
+                    )
+                    if d is not None:
+                        _store_ht_sensor(d, updates)
 
             # Outdoor weather — only meaningful with GPS coordinates
             if updates.get("has_gps"):
@@ -272,17 +230,7 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "lat": updates["gps_lat"],
                     "lng": updates["gps_lng"],
                 }
-                await iot.send(weather_cmd)
-                pkt = await iot.receive(timeout=3.0)
-                if pkt and "json" in pkt:
-                    d = pkt["json"]
-                    if d.get("StoA_weather") == 0:
-                        temp = d.get("temperature")
-                        hum = d.get("humidity")
-                        if temp is not None:
-                            updates["weather_temperature"] = temp / 100.0
-                        if hum is not None:
-                            updates["weather_humidity"] = hum / 100.0
+                await _request(iot, weather_cmd, "StoA_weather", updates)
 
         return updates
 
@@ -303,3 +251,83 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         await asyncio.sleep(2)
         await self.async_request_refresh()
+
+
+async def _request(
+    iot: MaveoIoTClient,
+    command: dict,
+    reply_key: str,
+    updates: dict[str, Any],
+    match: Callable[[dict[str, Any]], bool] | None = None,
+) -> dict[str, Any] | None:
+    """Send a read command and wait for the packet that answers it.
+
+    The stick also publishes some states on its own (StoA_s at each change of
+    door state, StoA_l_r when the light changes). Every packet is stored by
+    its key, so the latest value wins, and waiting stops at the reply whose
+    key answers this command. Returns that reply, or None on timeout.
+    """
+    await iot.send(command)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _REPLY_TIMEOUT
+    while (remaining := deadline - loop.time()) > 0:
+        pkt = await iot.receive(timeout=remaining)
+        if not pkt:
+            return None
+        d = pkt.get("json")
+        if not isinstance(d, dict):
+            continue
+        _store_reply(d, updates)
+        if reply_key in d and (match is None or match(d)):
+            return d
+    return None
+
+
+def _store_reply(d: dict[str, Any], updates: dict[str, Any]) -> None:
+    """Store the values a stick packet carries, whichever request it answers."""
+    if "StoA_s" in d:
+        updates["door_position"] = d["StoA_s"]
+    if "StoA_v" in d:
+        updates["firmware"] = d["StoA_v"]
+    if d.get("StoA_l_r") is not None:
+        updates["light_on"] = bool(d["StoA_l_r"])
+    if "StoA_serial" in d:
+        updates["serial"] = d["StoA_serial"]
+    if "StoA_name_r" in d:
+        updates["device_name"] = d["StoA_name_r"]
+    if "StoA_ttc_r" in d:
+        updates["ttc_minutes"] = d["StoA_ttc_r"]
+    if d.get("StoA_buzzer_r") is not None:
+        updates["buzzer_on"] = bool(d["StoA_buzzer_r"])
+    if d.get("StoA_gps") == 0 and d.get("lat") is not None:
+        updates["gps_lat"] = d["lat"]
+        updates["gps_lng"] = d.get("lng")
+        updates["has_gps"] = True
+    if "StoA_wifi_ap" in d:
+        updates["wifi_ssid"] = d.get("ssid")
+        updates["wifi_ip"] = d.get("ip")
+        updates["wifi_mac"] = d.get("mac")
+        updates["wifi_rssi"] = d.get("rssi")
+    if "StoA_ime_learn" in d:
+        updates["ime_open"] = bool(d.get("open"))
+        updates["ime_close"] = bool(d.get("close"))
+    if d.get("StoA_weather") == 0:
+        if (temp := d.get("temperature")) is not None:
+            updates["weather_temperature"] = temp / 100.0
+        if (hum := d.get("humidity")) is not None:
+            updates["weather_humidity"] = hum / 100.0
+
+
+def _store_ht_sensor(d: dict[str, Any], updates: dict[str, Any]) -> None:
+    """Store the indoor sensor readings and metadata of a SENSOR_FULL reply."""
+    updates["ht_temperature"] = d["temperature_val"] / 100.0
+    updates["ht_humidity"] = d["humidity_val"] / 100.0
+    updates["ht_battery"] = d.get("battery_val")
+    updates["ht_last_update"] = d.get("last_update")
+    updates["ht_name"] = d.get("name") or None
+    updates["ht_manufacturer"] = d.get("manufacturer") or None
+    updates["ht_model"] = d.get("model") or None
+    updates["ht_serial"] = d.get("serial_num") or None
+    updates["ht_firmware_rev"] = d.get("firmware_rev") or None
+    updates["ht_software_rev"] = d.get("software_rev") or None
+    updates["ht_hardware_rev"] = d.get("hardware_rev") or None
