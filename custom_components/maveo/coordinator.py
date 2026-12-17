@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -115,7 +115,7 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Polls in a row that got no door status.
         self.missed_polls = 0
         # The MQTT connection, kept open between polls and shared with commands.
-        self.link = MqttLink(device_id)
+        self.link = MqttLink(device_id, self._on_stick_message)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -241,6 +241,29 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.missed_polls,
                 )
         return result
+
+    @callback
+    def _on_stick_message(self, d: dict[str, Any]) -> None:
+        """Apply a state the stick published on its own, between polls.
+
+        The stick sends StoA_s at each change of door state and StoA_l_r when
+        the light changes, so a door's end state shows when it is reached,
+        not at the next poll (#14). The poll schedule is left as it is.
+        """
+        fresh: dict[str, Any] = {}
+        _store_reply(d, fresh)
+        if not fresh or self.data is None:
+            return
+        result = dict(self.data)
+        result.update(fresh)
+        if fresh.get("door_position") is not None:
+            # The stick is talking: it is online.
+            self.missed_polls = 0
+            result["online"] = True
+        if result != self.data:
+            _LOGGER.debug("State pushed by %s: %s", self.device_id, fresh)
+            self.data = result
+            self.async_update_listeners()
 
     async def _fetch_mqtt_state(self, auth: AuthResult, config) -> dict[str, Any]:
         async with self.link.lock:

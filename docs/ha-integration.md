@@ -93,6 +93,13 @@ polls and commands, under a lock so they never run at the same time. A
 connection the broker closes is reopened at the next exchange, and a PINGREQ
 is sent every 20 s between exchanges.
 
+Between exchanges the connection is read continuously. The stick publishes
+each change of door state (`StoA_s`) and of the light (`StoA_l_r`) on its
+own, so the cover shows `opening`, then `open`, as they happen instead of at
+the next poll (#14). A pushed door state also brings an offline device back
+online. Each read holds the lock for at most 0.5 s, so a poll or a command
+waits no longer than that.
+
 Measured on a real stick (17 December 2026, integration disabled): the
 stick answered each new connection within 1 s. Connections closed after
 39.9 s (code 1011) because the WebSocket library's own pings got no answer from AWS IoT;

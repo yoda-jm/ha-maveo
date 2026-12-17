@@ -82,14 +82,48 @@ async def test_command_during_a_poll_waits_for_it(
     assert stick.commands.index({"AtoS_g": 1}) > stick.commands.index({"AtoS_s": 0})
 
 
-async def test_state_pushed_between_polls_is_read(
+async def wait_for_state(hass: HomeAssistant, entity_id: str, expected: str) -> None:
+    for _ in range(100):
+        await hass.async_block_till_done()
+        if state(hass, entity_id) == expected:
+            return
+        await asyncio.sleep(0.02)
+    assert state(hass, entity_id) == expected
+
+
+async def test_door_end_state_shows_without_a_poll(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    """#14, point 4: the stick publishes each change of door state."""
+    commands = len(stick.commands)
+    await stick.publish({"StoA_s": 1})
+    await wait_for_state(hass, COVER, "opening")
+    await stick.publish({"StoA_s": 3})
+    await wait_for_state(hass, COVER, "open")
+
+    # No poll was needed.
+    assert len(stick.commands) == commands
+
+
+async def test_light_change_shows_without_a_poll(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    assert state(hass, "light.garage_light") == "on"
+    await stick.publish({"StoA_l_r": 0})
+    await wait_for_state(hass, "light.garage_light", "off")
+
+
+async def test_pushed_state_brings_the_device_back_online(
     hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
 ) -> None:
     del stick.replies["AtoS_s"]
-    await stick.publish({"StoA_s": 1})
-    await next_poll(hass)
+    for _ in range(3):
+        await next_poll(hass)
+    assert state(hass, COVER) == "unavailable"
 
-    assert state(hass, COVER) == "opening"
+    await stick.publish({"StoA_s": 4})
+    await wait_for_state(hass, COVER, "closed")
+    assert coordinator(hass, entry).missed_polls == 0
 
 
 async def test_reconnects_after_the_broker_closes(
@@ -179,7 +213,7 @@ async def test_unload_closes_the_connection(
     await hass.async_block_till_done()
 
     assert not link.is_open
-    assert link._pinger is None
+    assert link._listener is None
     for _ in range(50):
         if not stick.connections:
             break
