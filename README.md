@@ -45,6 +45,29 @@ Guest entities are created and removed automatically as guest keys are added or 
 
 ---
 
+## No device found
+
+The sign-in can succeed while the Maveo cloud lists no device for the account.
+The integration then loads with no entity and raises a repair issue. It only
+sees the sticks (Connect and BlueFi) that the account owns. Known and likely
+causes:
+
+- **Maveo Box**: issue #11 reports a box account for which the cloud answers
+  `list_device` with an empty HTTP 204. The box is an older, nymea-based hub
+  with a local API; it is not supported here. This is one report, not a
+  confirmed rule.
+- **Guest access**: the stick belongs to another account, which shared it.
+  `list_device` lists owned devices only. Sign in with the owner's account.
+  (Assumed from the API, not tested.)
+- **Other region**: the stick is registered in the US cloud and the entry uses
+  EU, or the reverse.
+
+To help find out, run `python cli.py devices` and `python cli.py pro-customer`
+(see [Development / CLI](#development--cli)) and report in an issue what
+`devices` prints and the `type=` of each device `pro-customer` lists. Leave out
+the rest of the `pro-customer` output: it holds your name, address and serial
+numbers.
+
 ## Services
 
 ### `maveo.create_guest`

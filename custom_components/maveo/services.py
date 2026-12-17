@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 
 import voluptuous as vol
+from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
 
@@ -92,7 +93,9 @@ def async_register_services(hass: HomeAssistant) -> None:
             f"Share link:\n```\n{link}\n```\n\n"
             f"The QR code is available in the camera entity for this guest."
         )
-        hass.components.persistent_notification.async_create(
+        # hass.components was removed from Home Assistant in 2025.
+        persistent_notification.async_create(
+            hass,
             message,
             title="Maveo — Guest key created",
             notification_id=f"maveo_guest_{guest.user_id[:8]}",

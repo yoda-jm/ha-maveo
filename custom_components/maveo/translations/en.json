@@ -90,5 +90,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "no_devices": {
+      "title": "No Maveo device found for {email}",
+      "description": "The sign-in works, but the Maveo cloud lists no device for {email} in region {region}, so no entity was created.\n\nThis integration only sees the Maveo sticks (Connect and BlueFi) owned by the account. Possible causes:\n\n- The door is driven by a Maveo Box. A box was reported as not listed by this cloud, and it is not supported.\n- The stick belongs to another account and was shared with this one as a guest. Sign in with the owner's account.\n- The stick is registered in the other region (EU or US).\n\nReload the integration once the account owns a stick."
+    }
   }
 }

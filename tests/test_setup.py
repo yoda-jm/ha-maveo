@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import pytest
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
 from .conftest import add_entry_via_flow
 from .fakes import (
     DEVICE_ID,
+    EMAIL,
     HT_SENSOR_REPLY,
     IOT_HOSTNAME,
     FakeMaveoApi,
@@ -124,20 +127,57 @@ async def test_rest_failure_retries_setup(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_empty_device_list_loads_without_entities(
-    hass: HomeAssistant, cloud: FakeMaveoApi
+@pytest.mark.parametrize("empty_as_204", [False, True])
+async def test_empty_device_list_loads_and_raises_a_repair(
+    hass: HomeAssistant, cloud: FakeMaveoApi, empty_as_204: bool
 ) -> None:
-    """Current behaviour: an account with no stick loads with no entity.
+    """An account that owns no stick loads with no entity and says why.
 
-    Issues #6 and #11 report this case; the test pins today's behaviour so a
-    fix shows up as a deliberate change.
+    The real cloud answers `list_device` with an empty HTTP 204 for such an
+    account (#11), which used to keep the entry in setup-retry for ever.
     """
     cloud.devices.clear()
+    cloud.empty_as_204 = empty_as_204
     await add_entry_via_flow(hass)
 
     (entry,) = hass.config_entries.async_entries("maveo")
     assert entry.state is ConfigEntryState.LOADED
     assert not hass.states.async_all("cover")
+    issue = ir.async_get(hass).async_get_issue("maveo", f"no_devices_{entry.entry_id}")
+    assert issue is not None
+    assert issue.translation_key == "no_devices"
+    assert issue.translation_placeholders == {"email": EMAIL, "region": "EU"}
+
+
+async def test_repair_goes_away_once_a_device_is_listed(
+    hass: HomeAssistant, cloud: FakeMaveoApi
+) -> None:
+    devices = list(cloud.devices)
+    cloud.devices.clear()
+    cloud.empty_as_204 = True
+    await add_entry_via_flow(hass)
+    (entry,) = hass.config_entries.async_entries("maveo")
+
+    cloud.devices.extend(devices)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert state(hass, "cover.garage_garage_door") == "closed"
+    assert not ir.async_get(hass).async_get_issue(
+        "maveo", f"no_devices_{entry.entry_id}"
+    )
+
+
+async def test_empty_guest_list_as_204(
+    hass: HomeAssistant, cloud: FakeMaveoApi
+) -> None:
+    """A body-less reply to `list_user` reads as no guest, not as a failure."""
+    cloud.empty_as_204 = True
+    await add_entry_via_flow(hass)
+
+    (entry,) = hass.config_entries.async_entries("maveo")
+    assert entry.state is ConfigEntryState.LOADED
+    assert state(hass, "cover.garage_garage_door") == "closed"
 
 
 async def test_unload(hass: HomeAssistant, entry: ConfigEntry) -> None:
