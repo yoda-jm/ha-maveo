@@ -38,16 +38,18 @@ def state(hass: HomeAssistant, entity_id: str) -> str:
     return current.state
 
 
-def _unreachable(stick: FakeStick) -> None:
+async def _unreachable(stick: FakeStick) -> None:
     stick.reachable = False
+    await stick.disconnect()
 
 
-def _refused(stick: FakeStick) -> None:
+async def _refused(stick: FakeStick) -> None:
     stick.connack_code = 5  # not authorized
+    await stick.disconnect()
 
 
-def _silent(stick: FakeStick) -> None:
-    """Accepts the connection but never answers the status (issue #15)."""
+async def _silent(stick: FakeStick) -> None:
+    """Keeps the connection but never answers the status (issue #15)."""
     del stick.replies["AtoS_s"]
 
 
@@ -57,7 +59,7 @@ async def test_missed_polls_keep_last_state_then_go_offline(
 ) -> None:
     assert state(hass, COVER) == "closed"
 
-    fault(stick)
+    await fault(stick)
     for _ in range(_MISSED_POLLS_BEFORE_OFFLINE - 1):
         await next_poll(hass)
         assert state(hass, COVER) == "closed"
@@ -72,7 +74,7 @@ async def test_missed_polls_keep_last_state_then_go_offline(
 async def test_recovery_after_going_offline(
     hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
 ) -> None:
-    stick.reachable = False
+    await _unreachable(stick)
     for _ in range(_MISSED_POLLS_BEFORE_OFFLINE):
         await next_poll(hass)
     assert state(hass, COVER) == "unavailable"
@@ -88,7 +90,7 @@ async def test_one_answered_poll_resets_the_count(
     hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
 ) -> None:
     for _ in range(2):
-        stick.reachable = False
+        await _unreachable(stick)
         for _ in range(_MISSED_POLLS_BEFORE_OFFLINE - 1):
             await next_poll(hass)
         stick.reachable = True

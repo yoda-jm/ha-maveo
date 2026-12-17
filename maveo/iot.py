@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from typing import ClassVar
 
 import websockets
+from websockets.protocol import State
 
 from .auth import AuthResult
 from .config import Config
@@ -351,6 +352,15 @@ class MaveoIoTClient:
             raise ConnectionError(f"Expected CONNACK, got: {pkt}")
         if pkt.get("return_code", 1) != 0:
             raise ConnectionError(f"MQTT connection refused, code: {pkt['return_code']}")
+
+    @property
+    def connected(self) -> bool:
+        """True while the WebSocket is open.
+
+        False once the broker closed it, for instance because another client
+        connected with the same client_id and displaced this one.
+        """
+        return self._ws is not None and self._ws.state is State.OPEN
 
     async def subscribe(self, topic: str | None = None) -> dict:
         """

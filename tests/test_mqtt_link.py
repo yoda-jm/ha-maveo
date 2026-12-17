@@ -1,0 +1,186 @@
+"""The MQTT connection kept open between polls (#15).
+
+Every connection uses the stick's own id as client id and displaces the
+stick's session, so the integration connects once instead of at every poll,
+and never opens two connections at the same time.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+
+import pytest
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from custom_components.maveo import coordinator as maveo_coordinator
+from custom_components.maveo import mqtt_link
+from custom_components.maveo.const import DEVICE_POLL_INTERVAL, DOMAIN
+
+from .fakes import DEVICE_ID, FakeStick
+
+COVER = "cover.garage_garage_door"
+
+
+async def next_poll(hass: HomeAssistant) -> None:
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=DEVICE_POLL_INTERVAL + 1)
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def coordinator(hass: HomeAssistant, entry: ConfigEntry):
+    return hass.data[DOMAIN][entry.entry_id]["coordinators"][DEVICE_ID]
+
+
+def state(hass: HomeAssistant, entity_id: str) -> str:
+    current = hass.states.get(entity_id)
+    assert current is not None
+    return current.state
+
+
+async def test_polls_reuse_one_connection(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    for _ in range(3):
+        await next_poll(hass)
+
+    assert len(stick.client_ids) == 1
+    assert stick.commands.count({"AtoS_s": 0}) == 4
+
+
+async def test_command_uses_the_poll_connection(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    await hass.services.async_call(
+        "light", "turn_off", {"entity_id": "light.garage_light"}, blocking=True
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert {"AtoS_l": 0} in stick.commands
+    assert len(stick.client_ids) == 1
+
+
+async def test_command_during_a_poll_waits_for_it(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    """A command and a poll used to open two connections that cut each other."""
+    coord = coordinator(hass, entry)
+    stick.commands.clear()
+    poll = hass.async_create_task(coord.async_refresh())
+    await asyncio.sleep(0)
+    await coord.async_send_command({"AtoS_g": 1})
+    await poll
+
+    assert stick.max_concurrent == 1
+    assert len(stick.client_ids) == 1
+    # The whole poll ran before the command.
+    assert stick.commands.index({"AtoS_g": 1}) > stick.commands.index({"AtoS_s": 0})
+
+
+async def test_state_pushed_between_polls_is_read(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    del stick.replies["AtoS_s"]
+    await stick.publish({"StoA_s": 1})
+    await next_poll(hass)
+
+    assert state(hass, COVER) == "opening"
+
+
+async def test_reconnects_after_the_broker_closes(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    await stick.disconnect()
+    stick.replies["AtoS_s"] = {"StoA_s": 3}
+    await next_poll(hass)
+
+    assert len(stick.client_ids) == 2
+    assert state(hass, COVER) == "open"
+
+
+async def test_displaced_connection_waits_before_reconnecting(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    stick: FakeStick,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Closed soon after it opened: most likely the stick took its id back."""
+    monkeypatch.setattr(mqtt_link, "SHORT_LIVED_CONNECTION", 120.0)
+    await stick.disconnect()
+    await next_poll(hass)
+
+    coord = coordinator(hass, entry)
+    assert len(stick.client_ids) == 1
+    assert "reconnecting in" in coord.last_mqtt_error
+    assert 0 < coord.link.reconnect_in <= mqtt_link.FIRST_RECONNECT_DELAY
+
+    # A command from the user connects anyway.
+    await coord.async_send_command({"AtoS_g": 2})
+    assert len(stick.client_ids) == 2
+    assert {"AtoS_g": 2} in stick.commands
+
+
+async def test_new_connection_waits_for_the_stick(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    stick: FakeStick,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stick answered only ~20 s after a connect in #15: ask again."""
+    monkeypatch.setattr(maveo_coordinator, "_STATUS_RESEND_INTERVAL", 0.2)
+    await stick.disconnect()
+    status = stick.replies.pop("AtoS_s")
+    asked = 0
+
+    def answer_third_time(command: dict) -> list[dict]:
+        nonlocal asked
+        if "AtoS_s" in command:
+            asked += 1
+            return [status] if asked >= 3 else []
+        return original(command)
+
+    original = stick._answer
+    monkeypatch.setattr(stick, "_answer", answer_third_time)
+    await next_poll(hass)
+
+    assert asked == 3
+    assert state(hass, COVER) == "closed"
+    assert coordinator(hass, entry).missed_polls == 0
+
+
+async def test_command_not_sent_to_a_silent_new_connection(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    stick: FakeStick,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(maveo_coordinator, "_FIRST_STATUS_TIMEOUT", 0.3)
+    monkeypatch.setattr(maveo_coordinator, "_STATUS_RESEND_INTERVAL", 0.1)
+    await stick.disconnect()
+    del stick.replies["AtoS_s"]
+
+    with pytest.raises(HomeAssistantError, match="not answering"):
+        await coordinator(hass, entry).async_send_command({"AtoS_g": 1})
+    assert {"AtoS_g": 1} not in stick.commands
+
+
+async def test_unload_closes_the_connection(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    link = coordinator(hass, entry).link
+    assert link.is_open
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert not link.is_open
+    for _ in range(50):
+        if not stick.connections:
+            break
+        await asyncio.sleep(0.01)
+    assert not stick.connections
