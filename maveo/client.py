@@ -143,7 +143,7 @@ class MaveoClient:
         )
         return [
             Device(id=d["id"], name=d["name"], device_type=d["devicetype"])
-            for d in data
+            for d in data or []
         ]
 
     def get_device_status(self, device_id: str) -> DeviceStatus:
@@ -155,6 +155,8 @@ class MaveoClient:
             self._config.api_admin_url,
             {"deviceid": device_id, "command": "status"},
         )
+        if not isinstance(data, dict):
+            raise APIError(f"Unexpected status reply for {device_id}: {data!r}")
         return DeviceStatus(
             device=data.get("device", ""),
             mobile=data.get("mobile", ""),
@@ -188,7 +190,7 @@ class MaveoClient:
                 nametag2=u.get("nametag2", ""),
                 nametag3=u.get("nametag3", ""),
             )
-            for u in data
+            for u in data or []
         ]
 
     def add_guest_user(self, device_id: str, ttl_seconds: int,
@@ -302,7 +304,13 @@ class MaveoClient:
     # Internal
     # ------------------------------------------------------------------
 
-    def _post(self, url: str, payload: dict) -> dict | list:
+    def _post(self, url: str, payload: dict) -> dict | list | None:
+        """POST a command and return the decoded JSON reply.
+
+        Returns None when the cloud answers with no body. It does so with
+        HTTP 204 for `list_device` on an account that owns no stick (#11),
+        where a list would be expected.
+        """
         try:
             resp = self._session.post(url, json=payload, timeout=10)
         except requests.RequestException as e:
@@ -315,6 +323,9 @@ class MaveoClient:
                 f"HTTP {resp.status_code} from {url}: {resp.text}"
                 f" (payload: {payload})"
             )
+
+        if resp.status_code == 204 or not resp.content:
+            return None
 
         try:
             return resp.json()

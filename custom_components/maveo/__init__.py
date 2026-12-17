@@ -7,6 +7,7 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import issue_registry as ir
 
 from .auth import AuthError, InvalidCredentials, authenticate
 from .client import APIError, MaveoClient
@@ -42,8 +43,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except APIError as err:
         raise ConfigEntryNotReady(f"Failed to list devices: {err}") from err
 
-    if not devices:
-        _LOGGER.warning("No Maveo devices found for account %s", email)
+    # An account can sign in and still own no stick in this cloud: a Maveo
+    # Box, a door shared by someone else, or the other region (#6, #11).
+    # The entry then loads with no entity, so say why in Repairs.
+    issue_id = f"no_devices_{entry.entry_id}"
+    if devices:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+    else:
+        _LOGGER.warning(
+            "The Maveo cloud lists no device for account %s (region %s)",
+            email,
+            region.value,
+        )
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="no_devices",
+            translation_placeholders={"email": email, "region": region.value},
+            learn_more_url="https://github.com/yoda-jm/ha-maveo#no-device-found",
+        )
 
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = {
@@ -80,3 +101,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id)
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Drop the repair issue of a removed account."""
+    ir.async_delete_issue(hass, DOMAIN, f"no_devices_{entry.entry_id}")

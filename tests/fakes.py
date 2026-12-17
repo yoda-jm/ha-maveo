@@ -116,7 +116,8 @@ class FakeMaveoApi:
     """In-memory state behind the fake REST admin endpoint.
 
     `fail_with` makes every call answer with that HTTP status, as when the
-    Maveo cloud is down.
+    Maveo cloud is down. `empty_as_204` answers an empty list with HTTP 204
+    and no body, as the real cloud was seen to do for `list_device` (#11).
     """
 
     devices: list[dict[str, Any]] = field(
@@ -128,7 +129,13 @@ class FakeMaveoApi:
     requests: list[dict[str, Any]] = field(default_factory=list)
     authorizations: list[str] = field(default_factory=list)
     fail_with: int | None = None
+    empty_as_204: bool = False
     next_guest: int = 0
+
+    def _list(self, items: list[Any]) -> web.Response:
+        if self.empty_as_204 and not items:
+            return web.Response(status=204)
+        return web.json_response(items)
 
     async def handle(self, request: web.Request) -> web.Response:
         payload: dict[str, Any] = await request.json()
@@ -138,13 +145,13 @@ class FakeMaveoApi:
             return web.Response(text="service unavailable", status=self.fail_with)
         command = payload["command"]
         if command == "list_device":
-            return web.json_response(self.devices)
+            return self._list(self.devices)
         if command == "status":
             return web.json_response(
                 {"device": "CONNECTED", "mobile": "", "session": "session-0001"}
             )
         if command == "list_user":
-            return web.json_response(self.guests)
+            return self._list(self.guests)
         if command == "add_user":
             self.next_guest += 1
             guest = {
