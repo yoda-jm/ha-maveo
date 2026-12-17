@@ -16,7 +16,7 @@ from .auth import AuthResult, InvalidCredentials, authenticate, refresh
 from .client import MaveoClient
 from .const import DEVICE_POLL_INTERVAL, DOMAIN
 from .iot import Command, MaveoIoTClient
-from .mqtt_link import MqttLink, ReconnectDeferred
+from .mqtt_link import MqttLink
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -198,9 +198,6 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         fresh: dict[str, Any] = {}
         try:
             fresh = await self._fetch_mqtt_state(edata["auth"], edata["config"])
-        except ReconnectDeferred as err:
-            _LOGGER.debug("No MQTT poll of %s: %s", self.device_id, err)
-            self.last_mqtt_error = str(err)
         except Exception as err:  # noqa: BLE001 - device shows offline, poll continues
             _LOGGER.warning(
                 "MQTT state fetch failed for %s: %s", self.device_id, err
@@ -302,8 +299,7 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Send an IoT command then schedule a coordinator refresh."""
         edata = self._edata()
         async with self.link.lock:
-            # A command from the user does not wait for a reconnect delay.
-            iot, new = await self.link.acquire(edata["auth"], edata["config"], now=True)
+            iot, new = await self.link.acquire(edata["auth"], edata["config"])
             try:
                 if new:
                     # The stick may not hear a new connection for about 20 s

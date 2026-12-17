@@ -97,7 +97,9 @@ def _mqtt_link(coordinator: Any) -> dict[str, Any] | None:
     return {
         "open": link.is_open,
         "connections_opened": link.connections,
-        "reconnect_in_s": round(link.reconnect_in),
+        "last_connection_lifetime_s": (
+            round(link.last_lifetime) if link.last_lifetime is not None else None
+        ),
     }
 
 

@@ -89,18 +89,15 @@ at it on mobile to import the key.
    without a door status (about 1.5 min). Diagnostics show `missed_polls`.
 
 One MQTT connection per stick is kept open (`mqtt_link.py`) and shared by
-polls and commands, under a lock so they never run at the same time. AWS IoT
-only accepts the stick's id as client id, so each connection displaces the
-stick's own session; reconnecting at every poll kept the stick off the cloud
-(#15). If the broker closes the connection less than 2 min after it opened
-(probably the stick taking its id back), the next connection waits 30 s,
-then doubling up to 5 min; a user command does not wait. A command on a new
-connection is sent only once the stick answered the status request.
+polls and commands, under a lock so they never run at the same time. A
+connection the broker closes is reopened at the next exchange, and a PINGREQ
+is sent every 20 s between exchanges.
 
-**Not yet verified on hardware**: whether the stick and a kept-open
-connection share the client id peacefully, or keep displacing each other.
-Diagnostics show `mqtt.connections_opened`: a count that grows every few
-minutes means they fight.  After every command sent by the user, a 2 s wait
+Measured on a real stick (17 December 2026, integration disabled, polls
+every 30 s): each connection was answered within 1 s and closed by the
+broker 60-61 s after it opened. Whether the PINGREQs keep it open is not yet
+measured. Diagnostics show `mqtt.connections_opened` and
+`mqtt.last_connection_lifetime_s`.  After every command sent by the user, a 2 s wait
 is inserted before the next coordinator refresh.
 
 ### Guest coordinator (`MaveoGuestCoordinator`) — 60 s

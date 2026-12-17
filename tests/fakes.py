@@ -238,6 +238,7 @@ class FakeStick:
         self.ht_sensor: dict[str, Any] | None = None
         self.pushes: dict[str, list[dict[str, Any]]] = {}
         self.connections: set[ServerConnection] = set()
+        self.pings = 0
         # Most connections open at the same time.
         self.max_concurrent = 0
 
@@ -281,6 +282,7 @@ class FakeStick:
         if packet_type == 8:  # SUBSCRIBE
             return [b"\x90\x03\x00\x01\x00"]
         if packet_type == 12:  # PINGREQ
+            self.pings += 1
             return [b"\xd0\x00"]
         if packet_type == 3:  # PUBLISH
             packet = iot._parse_mqtt_packet(data)

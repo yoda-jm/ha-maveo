@@ -385,6 +385,10 @@ class MaveoIoTClient:
         except (TimeoutError, websockets.exceptions.ConnectionClosed):
             return None
 
+    async def send_ping(self) -> None:
+        """Send MQTT PINGREQ without waiting: the PINGRESP is read later."""
+        await self._ws.send(b"\xc0\x00")
+
     async def ping(self) -> bool:
         """Send MQTT PINGREQ, return True if PINGRESP received."""
         await self._ws.send(b"\xc0\x00")

@@ -1,21 +1,24 @@
 """One MQTT connection per stick, kept open between polls (#15).
 
-AWS IoT only accepts the stick's own id as MQTT client id, so every
-connection from Home Assistant displaces the stick's session, and the stick
-then takes about 20 s to come back (measured in #15). Reconnecting at every
-poll, every 30 s, kept the stick off the cloud most of the time. The link
-connects once and reuses the connection for every poll and command.
+AWS IoT only accepts the stick's own id as MQTT client id. Reconnecting at
+every poll, every 30 s, was suspected in #15 of displacing the stick's
+session. The link connects once and reuses the connection for every poll
+and command.
 
 A lock serializes the exchanges on the link: a command and a poll used to
 open two connections with the same client id, and the second cut the first.
 
-When the broker closes a connection soon after it opened (most likely the
-stick displacing it in turn), the next connection waits, longer each time,
-so the two never fight over the client id at the poll rate.
+Measured on a real stick (17 December 2026, Home Assistant integration
+disabled): every kept-open connection was answered within 1 s and closed by
+the broker 60-61 s after it opened, with polls every 30 s. The stick was
+not displaced, so a closed connection is simply reopened at the next
+exchange. A PINGREQ every PING_INTERVAL is sent between exchanges, in case
+the broker closes connections it sees no ping on (not yet confirmed).
 """
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 
@@ -25,16 +28,8 @@ from .iot import MaveoIoTClient
 
 _LOGGER = logging.getLogger(__name__)
 
-# A connection the broker closes within this time counts as displaced.
-SHORT_LIVED_CONNECTION = 120.0
-# Wait before reconnecting after a displaced connection: doubles each time,
-# from FIRST_RECONNECT_DELAY up to MAX_RECONNECT_DELAY.
-FIRST_RECONNECT_DELAY = 30.0
-MAX_RECONNECT_DELAY = 300.0
-
-
-class ReconnectDeferred(Exception):
-    """The link waits before connecting again."""
+# Seconds between two PINGREQ on an idle connection (MQTT keep-alive: 60 s).
+PING_INTERVAL = 20.0
 
 
 class MqttLink:
@@ -42,44 +37,31 @@ class MqttLink:
 
     def __init__(self, device_id: str) -> None:
         self.device_id = device_id
-        # Held for a whole exchange (a poll, or a command), never across two.
+        # Held for a whole exchange (a poll, a command, a ping).
         self.lock = asyncio.Lock()
         self._iot: MaveoIoTClient | None = None
         self._connected_at = 0.0
-        self._delay = 0.0
-        self._reconnect_at = 0.0
-        # Connections opened so far; shown in diagnostics.
+        self._pinger: asyncio.Task[None] | None = None
+        # Shown in diagnostics.
         self.connections = 0
+        self.last_lifetime: float | None = None
 
     @property
     def is_open(self) -> bool:
         return self._iot is not None and self._iot.connected
 
-    @property
-    def reconnect_in(self) -> float:
-        """Seconds left before the link may connect again (0 = now)."""
-        return max(0.0, self._reconnect_at - time.monotonic())
-
     async def acquire(
-        self, auth: AuthResult, config: Config, *, now: bool = False
+        self, auth: AuthResult, config: Config
     ) -> tuple[MaveoIoTClient, bool]:
         """Return the open connection, connecting first if there is none.
 
         The second value is True for a new connection, to which the stick
-        may not answer for about 20 s. Raises ReconnectDeferred while a
-        displaced connection's delay runs, unless `now` is set (a command
-        from the user does not wait). Call with the lock held.
+        may not answer for about 20 s (#15). Call with the lock held.
         """
         if self._iot is not None and not self._iot.connected:
             await self._closed_by_broker()
         if self._iot is not None:
             return self._iot, False
-
-        if not now and (wait := self.reconnect_in) > 0:
-            raise ReconnectDeferred(
-                f"connection to {self.device_id} closed by the broker soon after "
-                f"it opened; reconnecting in {wait:.0f} s"
-            )
 
         iot = MaveoIoTClient(auth, config, self.device_id)
         try:
@@ -91,6 +73,10 @@ class MqttLink:
         self._iot = iot
         self._connected_at = time.monotonic()
         self.connections += 1
+        if self._pinger is None or self._pinger.done():
+            self._pinger = asyncio.get_running_loop().create_task(
+                self._ping_loop(), name=f"maveo {self.device_id} keep-alive"
+            )
         _LOGGER.debug("MQTT connection %d to %s open", self.connections, self.device_id)
         return iot, True
 
@@ -99,34 +85,41 @@ class MqttLink:
         if self._iot is not None and not self._iot.connected:
             await self._closed_by_broker()
             return
-        await self.close()
+        await self._close_connection()
 
     async def close(self) -> None:
+        """Close for good: stop the pings, then the connection."""
+        if self._pinger is not None:
+            self._pinger.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._pinger
+            self._pinger = None
+        await self._close_connection()
+
+    async def _close_connection(self) -> None:
         iot, self._iot = self._iot, None
         if iot is not None:
             await iot.close()
 
     async def _closed_by_broker(self) -> None:
-        lived = time.monotonic() - self._connected_at
-        if lived < SHORT_LIVED_CONNECTION:
-            self._delay = min(
-                max(self._delay * 2, FIRST_RECONNECT_DELAY), MAX_RECONNECT_DELAY
-            )
-            self._reconnect_at = time.monotonic() + self._delay
-            _LOGGER.info(
-                "The broker closed the MQTT connection to %s after %.0f s, "
-                "probably displaced by the stick itself; waiting %.0f s "
-                "before reconnecting",
-                self.device_id,
-                lived,
-                self._delay,
-            )
-        else:
-            self._delay = 0.0
-            self._reconnect_at = 0.0
-            _LOGGER.debug(
-                "The broker closed the MQTT connection to %s after %.0f s",
-                self.device_id,
-                lived,
-            )
-        await self.close()
+        self.last_lifetime = time.monotonic() - self._connected_at
+        _LOGGER.debug(
+            "The broker closed the MQTT connection to %s after %.0f s; "
+            "reconnecting at the next exchange",
+            self.device_id,
+            self.last_lifetime,
+        )
+        await self._close_connection()
+
+    async def _ping_loop(self) -> None:
+        while True:
+            await asyncio.sleep(PING_INTERVAL)
+            if self.lock.locked():
+                continue  # an exchange is running: that is activity
+            async with self.lock:
+                if not self.is_open:
+                    continue
+                try:
+                    await self._iot.send_ping()
+                except Exception as err:  # noqa: BLE001 - next exchange reconnects
+                    _LOGGER.debug("PINGREQ to %s failed: %s", self.device_id, err)

@@ -103,26 +103,26 @@ async def test_reconnects_after_the_broker_closes(
     assert state(hass, COVER) == "open"
 
 
-async def test_displaced_connection_waits_before_reconnecting(
+async def test_idle_connection_is_pinged(
     hass: HomeAssistant,
     entry: ConfigEntry,
     stick: FakeStick,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Closed soon after it opened: most likely the stick took its id back."""
-    monkeypatch.setattr(mqtt_link, "SHORT_LIVED_CONNECTION", 120.0)
-    await stick.disconnect()
+    """In case the broker closes connections it sees no ping on."""
+    await coordinator(hass, entry).link.close()
+    monkeypatch.setattr(mqtt_link, "PING_INTERVAL", 0.05)
+    await next_poll(hass)  # reconnects and starts the pings
+    for _ in range(50):
+        if stick.pings >= 2:
+            break
+        await asyncio.sleep(0.02)
+    assert stick.pings >= 2
+
+    # The PINGRESPs left on the connection do not disturb the next poll.
+    stick.replies["AtoS_s"] = {"StoA_s": 3}
     await next_poll(hass)
-
-    coord = coordinator(hass, entry)
-    assert len(stick.client_ids) == 1
-    assert "reconnecting in" in coord.last_mqtt_error
-    assert 0 < coord.link.reconnect_in <= mqtt_link.FIRST_RECONNECT_DELAY
-
-    # A command from the user connects anyway.
-    await coord.async_send_command({"AtoS_g": 2})
-    assert len(stick.client_ids) == 2
-    assert {"AtoS_g": 2} in stick.commands
+    assert state(hass, COVER) == "open"
 
 
 async def test_new_connection_waits_for_the_stick(
@@ -179,6 +179,7 @@ async def test_unload_closes_the_connection(
     await hass.async_block_till_done()
 
     assert not link.is_open
+    assert link._pinger is None
     for _ in range(50):
         if not stick.connections:
             break

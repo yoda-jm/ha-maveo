@@ -21,7 +21,6 @@ from moto.server import ThreadedMotoServer
 from websockets.asyncio.server import serve
 
 from custom_components.maveo import config as maveo_config
-from custom_components.maveo import mqtt_link
 from custom_components.maveo.const import DOMAIN
 
 from .fakes import (
@@ -43,17 +42,6 @@ pytest_plugins = "pytest_homeassistant_custom_component"
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Load custom_components/maveo in every test."""
-
-
-@pytest.fixture(autouse=True)
-def no_reconnect_delay(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Reconnect at once after the fake stick drops a connection.
-
-    Tests drop connections a few milliseconds after they open, which the
-    link would read as the stick displacing it and answer with a delay.
-    test_mqtt_link.py puts the delay back.
-    """
-    monkeypatch.setattr(mqtt_link, "SHORT_LIVED_CONNECTION", 0.0)
 
 
 @pytest.fixture
