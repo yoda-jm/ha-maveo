@@ -3,17 +3,18 @@ from __future__ import annotations
 
 import io
 import logging
+from functools import partial
 
 from homeassistant.components.camera import Camera
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .client import GuestUser, MaveoClient
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
-from .guest_coordinator import MaveoGuestCoordinator
+from .guest_coordinator import MaveoGuestCoordinator, async_track_guest_entities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,38 +40,26 @@ async def async_setup_entry(
         device = edata["devices"][device_id]
         device_coord = edata["coordinators"][device_id]
         client = edata["client"]
-        _setup_guest_camera_tracking(
-            hass, entry, guest_coord, device_coord, client, device_id, device, async_add_entities
+        async_track_guest_entities(
+            hass,
+            entry,
+            guest_coord,
+            "camera",
+            partial(guest_camera_unique_id, device_id),
+            partial(
+                MaveoGuestQRCamera,
+                guest_coord,
+                device_coord,
+                client,
+                device_id=device_id,
+                device=device,
+            ),
+            async_add_entities,
         )
 
 
-def _setup_guest_camera_tracking(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-    guest_coord: MaveoGuestCoordinator,
-    device_coord: MaveoDeviceCoordinator,
-    client: MaveoClient,
-    device_id: str,
-    device,
-    async_add_entities: AddEntitiesCallback,
-) -> None:
-    tracked: set[str] = set()
-
-    @callback
-    def _on_update() -> None:
-        guests: list[GuestUser] = guest_coord.data or []
-        new = [
-            MaveoGuestQRCamera(guest_coord, device_coord, client, g.user_id, device_id, device)
-            for g in guests
-            if g.user_id not in tracked
-        ]
-        for e in new:
-            tracked.add(e.user_id)
-        if new:
-            async_add_entities(new)
-
-    entry.async_on_unload(guest_coord.async_add_listener(_on_update))
-    _on_update()
+def guest_camera_unique_id(device_id: str, user_id: str) -> str:
+    return f"{device_id}_guest_{user_id}_qr"
 
 
 class MaveoGuestQRCamera(CoordinatorEntity[MaveoGuestCoordinator], Camera):
@@ -96,7 +85,7 @@ class MaveoGuestQRCamera(CoordinatorEntity[MaveoGuestCoordinator], Camera):
         self._client = client
         self._device_id = device_id
         self._device_name = device.name
-        self._attr_unique_id = f"{device_id}_guest_{user_id}_qr"
+        self._attr_unique_id = guest_camera_unique_id(device_id, user_id)
         self._attr_device_info = {
             "identifiers": {(DOMAIN, device_id)},
             "name": device.name,
@@ -126,9 +115,7 @@ class MaveoGuestQRCamera(CoordinatorEntity[MaveoGuestCoordinator], Camera):
         guest = self._get_guest()
         if guest is None:
             return None
-        if guest.ttl == "token expired" or (
-            guest.ttl.isdigit() and int(guest.ttl) < __import__("time").time()
-        ):
+        if guest.is_expired():
             return None  # expired — no QR to show
 
         device_data = self._device_coord.data or {}

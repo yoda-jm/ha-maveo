@@ -88,13 +88,19 @@ Returns all guest users associated with a device.
     "userid":   "6e582a6a-7874-31d0-98a1-c5be1ed38398",
     "token":    "<64 hex chars>",
     "rights":   "...",
-    "ttl":      "3600",        // seconds remaining, or "token expired"
+    "ttl":      "3600",        // seconds remaining or Unix timestamp (see note), or "token expired"
     "nametag1": "",
     "nametag2": "",
     "nametag3": ""
   }
 ]
 ```
+
+**Note on `ttl`:** this page and `docs/guest-flow.md` disagree on whether
+`ttl` is the seconds left or a Unix timestamp, and no capture settles it.
+The client (`GuestUser.expires_at`) reads both: a number above 10⁹ is a
+timestamp (any date after September 2001), anything smaller is the seconds
+left when the cloud answered.
 
 ### add_user
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -12,7 +14,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -20,7 +22,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .client import GuestUser
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
-from .guest_coordinator import MaveoGuestCoordinator
+from .guest_coordinator import MaveoGuestCoordinator, async_track_guest_entities
 
 # ---------------------------------------------------------------------------
 # Device sensors
@@ -146,34 +148,15 @@ async def async_setup_entry(
     # Dynamic guest sensors — one per guest, created as they appear
     for device_id, guest_coord in edata["guest_coordinators"].items():
         device = edata["devices"][device_id]
-        _setup_guest_sensor_tracking(hass, entry, guest_coord, device_id, device, async_add_entities)
-
-
-def _setup_guest_sensor_tracking(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-    guest_coord: MaveoGuestCoordinator,
-    device_id: str,
-    device,
-    async_add_entities: AddEntitiesCallback,
-) -> None:
-    tracked: set[str] = set()
-
-    @callback
-    def _on_update() -> None:
-        guests: list[GuestUser] = guest_coord.data or []
-        new = [
-            MaveoGuestSensor(guest_coord, g.user_id, device_id, device)
-            for g in guests
-            if g.user_id not in tracked
-        ]
-        for e in new:
-            tracked.add(e.user_id)
-        if new:
-            async_add_entities(new)
-
-    entry.async_on_unload(guest_coord.async_add_listener(_on_update))
-    _on_update()
+        async_track_guest_entities(
+            hass,
+            entry,
+            guest_coord,
+            "sensor",
+            partial(guest_sensor_unique_id, device_id),
+            partial(MaveoGuestSensor, guest_coord, device_id=device_id, device=device),
+            async_add_entities,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -272,6 +255,10 @@ class MaveoDeviceSensor(CoordinatorEntity[MaveoDeviceCoordinator], SensorEntity)
 # Guest sensor entity
 # ---------------------------------------------------------------------------
 
+def guest_sensor_unique_id(device_id: str, user_id: str) -> str:
+    return f"{device_id}_guest_{user_id}"
+
+
 class MaveoGuestSensor(CoordinatorEntity[MaveoGuestCoordinator], SensorEntity):
     """Sensor entity for a single guest key — shows TTL and metadata."""
 
@@ -288,7 +275,7 @@ class MaveoGuestSensor(CoordinatorEntity[MaveoGuestCoordinator], SensorEntity):
         super().__init__(coordinator)
         self.user_id = user_id
         self._device_id = device_id
-        self._attr_unique_id = f"{device_id}_guest_{user_id}"
+        self._attr_unique_id = guest_sensor_unique_id(device_id, user_id)
         self._attr_device_info = {
             "identifiers": {(DOMAIN, device_id)},
             "name": device.name,
@@ -318,9 +305,10 @@ class MaveoGuestSensor(CoordinatorEntity[MaveoGuestCoordinator], SensorEntity):
         guest = self._get_guest()
         if guest is None:
             return "unavailable"
-        if guest.ttl == "token expired" or not guest.ttl.isdigit():
+        expires_at = guest.expires_at
+        if expires_at is None:
             return "expired"
-        remaining = int(guest.ttl) - int(time.time())
+        remaining = int(expires_at - time.time())
         if remaining <= 0:
             return "expired"
         hours, rem = divmod(remaining, 3600)
@@ -345,9 +333,8 @@ class MaveoGuestSensor(CoordinatorEntity[MaveoGuestCoordinator], SensorEntity):
             attrs["os"] = guest.nametag2
         if guest.nametag3:
             attrs["locale"] = guest.nametag3
-        if guest.ttl.isdigit():
-            import datetime
-            attrs["expires_at"] = datetime.datetime.fromtimestamp(
-                int(guest.ttl), tz=datetime.UTC
+        if (expires_at := guest.expires_at) is not None:
+            attrs["expires_at"] = datetime.fromtimestamp(
+                int(expires_at), tz=UTC
             ).isoformat()
         return attrs
