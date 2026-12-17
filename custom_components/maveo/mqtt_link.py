@@ -3,7 +3,10 @@
 The link connects once and reuses the connection for every poll and
 command, instead of opening a new one every 30 s.
 
-A lock serializes the exchanges on the link: a command and a poll used to
+Between exchanges the link keeps reading the connection: the stick publishes
+each change of door state (StoA_s) and light state (StoA_l_r) on its own,
+so the end of a door's travel shows at once instead of at the next poll
+(#14). A lock serializes the exchanges on the link: a command and a poll used to
 open two connections with the same client id, and the second cut the first.
 
 Measured on a real stick (17 December 2026, Home Assistant integration
@@ -12,7 +15,7 @@ connections closed after 39.9 s (code 1011) because websockets' own
 WebSocket pings got no answer from AWS IoT; with those pings off
 (MaveoIoTClient) and a PINGREQ every PING_INTERVAL, a connection was still
 open after 3 min. Without any PINGREQ, the broker closed an idle connection
-at 90.0 s (code 1005) (1.5 × the 60 s MQTT keep-alive).
+at 90.0 s (code 1005, 1.5 × the 60 s MQTT keep-alive).
 """
 from __future__ import annotations
 
@@ -20,6 +23,8 @@ import asyncio
 import contextlib
 import logging
 import time
+from collections.abc import Callable
+from typing import Any
 
 from .auth import AuthResult
 from .config import Config
@@ -30,17 +35,28 @@ _LOGGER = logging.getLogger(__name__)
 # Seconds between two PINGREQ on an idle connection (MQTT keep-alive: 60 s).
 PING_INTERVAL = 20.0
 
+# Between exchanges the link reads what the stick publishes on its own
+# (StoA_s at each change of door state, #14). Each read holds the lock at
+# most this long, so a poll or a command waits no longer than that.
+LISTEN_TIMEOUT = 0.5
+
 
 class MqttLink:
     """The MQTT connection of one stick, shared by its polls and commands."""
 
-    def __init__(self, device_id: str) -> None:
+    def __init__(
+        self,
+        device_id: str,
+        on_message: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         self.device_id = device_id
+        # Called with each JSON message the stick publishes between exchanges.
+        self.on_message = on_message
         # Held for a whole exchange (a poll, a command, a ping).
         self.lock = asyncio.Lock()
         self._iot: MaveoIoTClient | None = None
         self._connected_at = 0.0
-        self._pinger: asyncio.Task[None] | None = None
+        self._listener: asyncio.Task[None] | None = None
         # Shown in diagnostics.
         self.connections = 0
         self.last_lifetime: float | None = None
@@ -72,9 +88,9 @@ class MqttLink:
         self._iot = iot
         self._connected_at = time.monotonic()
         self.connections += 1
-        if self._pinger is None or self._pinger.done():
-            self._pinger = asyncio.get_running_loop().create_task(
-                self._ping_loop(), name=f"maveo {self.device_id} keep-alive"
+        if self._listener is None or self._listener.done():
+            self._listener = asyncio.get_running_loop().create_task(
+                self._listen_loop(), name=f"maveo {self.device_id} listener"
             )
         _LOGGER.debug("MQTT connection %d to %s open", self.connections, self.device_id)
         return iot, True
@@ -87,12 +103,12 @@ class MqttLink:
         await self._close_connection()
 
     async def close(self) -> None:
-        """Close for good: stop the pings, then the connection."""
-        if self._pinger is not None:
-            self._pinger.cancel()
+        """Close for good: stop listening, then close the connection."""
+        if self._listener is not None:
+            self._listener.cancel()
             with contextlib.suppress(asyncio.CancelledError):
-                await self._pinger
-            self._pinger = None
+                await self._listener
+            self._listener = None
         await self._close_connection()
 
     async def _close_connection(self) -> None:
@@ -110,15 +126,38 @@ class MqttLink:
         )
         await self._close_connection()
 
-    async def _ping_loop(self) -> None:
+    async def _listen_loop(self) -> None:
+        """Between exchanges, read the stick's own messages and ping."""
+        loop = asyncio.get_running_loop()
+        last_ping = loop.time()
         while True:
-            await asyncio.sleep(PING_INTERVAL)
-            if self.lock.locked():
-                continue  # an exchange is running: that is activity
+            if not self.is_open:
+                # Reopened by the next exchange.
+                await asyncio.sleep(LISTEN_TIMEOUT)
+                continue
             async with self.lock:
                 if not self.is_open:
                     continue
+                iot = self._iot
                 try:
-                    await self._iot.send_ping()
+                    if loop.time() - last_ping >= PING_INTERVAL:
+                        await iot.send_ping()
+                        last_ping = loop.time()
+                    pkt = await iot.receive(timeout=LISTEN_TIMEOUT)
                 except Exception as err:  # noqa: BLE001 - next exchange reconnects
-                    _LOGGER.debug("PINGREQ to %s failed: %s", self.device_id, err)
+                    _LOGGER.debug("Listening to %s failed: %s", self.device_id, err)
+                    continue
+            # Outside the lock: the callback may start an exchange.
+            if (
+                pkt is not None
+                and isinstance(d := pkt.get("json"), dict)
+                and self.on_message is not None
+            ):
+                try:
+                    self.on_message(d)
+                except Exception:
+                    _LOGGER.exception(
+                        "Handling a message from %s failed", self.device_id
+                    )
+            # Let a waiting exchange take the lock before the next read.
+            await asyncio.sleep(0)
