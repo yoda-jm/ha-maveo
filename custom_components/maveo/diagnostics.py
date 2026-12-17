@@ -54,6 +54,7 @@ async def async_get_config_entry_diagnostics(
                 "missed_polls": getattr(
                     edata["coordinators"].get(device_id), "missed_polls", None
                 ),
+                "mqtt": _mqtt_link(edata["coordinators"].get(device_id)),
                 "guests": _coordinator(
                     edata["guest_coordinators"].get(device_id), secrets
                 ),
@@ -86,6 +87,20 @@ def _mqtt_error(coordinator: Any, secrets: list[str]) -> str | None:
     """Why the last MQTT poll failed; the coordinator keeps the entity offline."""
     error = getattr(coordinator, "last_mqtt_error", None)
     return _scrub(error, secrets) if error else None
+
+
+def _mqtt_link(coordinator: Any) -> dict[str, Any] | None:
+    """State of the kept-open MQTT connection (#15)."""
+    link = getattr(coordinator, "link", None)
+    if link is None:
+        return None
+    return {
+        "open": link.is_open,
+        "connections_opened": link.connections,
+        "last_connection_lifetime_s": (
+            round(link.last_lifetime) if link.last_lifetime is not None else None
+        ),
+    }
 
 
 def _scrub(text: str, secrets: list[str]) -> str:

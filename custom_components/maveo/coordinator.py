@@ -1,4 +1,4 @@
-"""Device state coordinator — MQTT burst-poll every 30 s."""
+"""Device state coordinator — MQTT burst-poll every 30 s on a kept-open connection."""
 from __future__ import annotations
 
 import asyncio
@@ -9,13 +9,14 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .auth import AuthResult, InvalidCredentials, authenticate, refresh
 from .client import MaveoClient
 from .const import DEVICE_POLL_INTERVAL, DOMAIN
 from .iot import Command, MaveoIoTClient
+from .mqtt_link import MqttLink
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +36,20 @@ _READ_COMMANDS = [
 
 # How long to wait for the reply to one read command.
 _REPLY_TIMEOUT = 3.0
+
+# On a new connection the stick of #15 answered only about 20 s after the
+# connect (another stick, measured 17 December 2026, answered within 1 s); the door status is asked again every
+# _STATUS_RESEND_INTERVAL until _FIRST_STATUS_TIMEOUT.
+_FIRST_STATUS_TIMEOUT = 30.0
+_STATUS_RESEND_INTERVAL = 5.0
+
+# Most packets read while waiting for the door status: a BlueFi stick sends
+# a state dump before it.
+_MAX_STATUS_PACKETS = 15
+
+# Packets the stick published on its own since the last exchange are read
+# first; each read waits at most this long.
+_DRAIN_TIMEOUT = 0.05
 
 # Polls in a row without a door status before the device shows offline.
 # Until then the last known values are kept (#14).
@@ -99,6 +114,8 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_mqtt_error: str | None = None
         # Polls in a row that got no door status.
         self.missed_polls = 0
+        # The MQTT connection, kept open between polls and shared with commands.
+        self.link = MqttLink(device_id)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -226,59 +243,51 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return result
 
     async def _fetch_mqtt_state(self, auth: AuthResult, config) -> dict[str, Any]:
+        async with self.link.lock:
+            iot, new = await self.link.acquire(auth, config)
+            try:
+                return await self._poll(iot, new)
+            except Exception:
+                await self.link.drop()
+                raise
+
+    async def _poll(self, iot: MaveoIoTClient, new: bool) -> dict[str, Any]:
         updates: dict[str, Any] = {}
-        async with MaveoIoTClient(auth, config, self.device_id) as iot:
-            await iot.subscribe()
+        await _drain(iot, updates)
+        await _read_status(iot, updates, patient=new)
+        if "is_bluefi" not in updates:
+            # No door status: the stick is not answering. Don't wait
+            # 3 s more for each read; the last known values are kept.
+            return updates
 
-            # BlueFi sends a full state dump before StoA_s (which arrives last).
-            # Connect stick sends only StoA_s.
-            # Detect stick type by whether we receive any non-StoA_s packet first.
-            await iot.send(Command.STATUS)
-            is_bluefi = False
-            for _ in range(15):
-                pkt = await iot.receive(timeout=_REPLY_TIMEOUT)
-                if not pkt or "json" not in pkt:
-                    break
-                d = pkt["json"]
-                _store_reply(d, updates)
-                if "StoA_s" in d:
-                    # The stick type is known only once its status came.
-                    updates["is_bluefi"] = is_bluefi
-                    break
-                is_bluefi = True
-            if "is_bluefi" not in updates:
-                # No door status: the stick is not answering. Don't wait
-                # 3 s more for each read; the last known values are kept.
-                return updates
+        for cmd, reply_key in _READ_COMMANDS:
+            await _request(iot, cmd, reply_key, updates)
 
-            for cmd, reply_key in _READ_COMMANDS:
-                await _request(iot, cmd, reply_key, updates)
+        # H+T sensor — detect presence first, then fetch readings if paired
+        presence = await _request(
+            iot, Command.SENSOR_PRESENCE, "StoA_sensor", updates,
+            lambda d: d.get("command") == 0,
+        )
+        if presence is not None:
+            paired = presence.get("StoA_sensor") == 0 and presence.get("error") == 0
+            updates["ht_sensor_paired"] = paired
+            if paired:
+                # SENSOR_FULL returns readings + metadata in one shot, then a
+                # {"state":9} packet, which is left unread.
+                d = await _request(
+                    iot, Command.SENSOR_FULL, "temperature_val", updates
+                )
+                if d is not None:
+                    _store_ht_sensor(d, updates)
 
-            # H+T sensor — detect presence first, then fetch readings if paired
-            presence = await _request(
-                iot, Command.SENSOR_PRESENCE, "StoA_sensor", updates,
-                lambda d: d.get("command") == 0,
-            )
-            if presence is not None:
-                paired = presence.get("StoA_sensor") == 0 and presence.get("error") == 0
-                updates["ht_sensor_paired"] = paired
-                if paired:
-                    # SENSOR_FULL returns readings + metadata in one shot, then a
-                    # {"state":9} packet, which is left unread.
-                    d = await _request(
-                        iot, Command.SENSOR_FULL, "temperature_val", updates
-                    )
-                    if d is not None:
-                        _store_ht_sensor(d, updates)
-
-            # Outdoor weather — only meaningful with GPS coordinates
-            if updates.get("has_gps"):
-                weather_cmd = {
-                    "AtoS_weather": 0,
-                    "lat": updates["gps_lat"],
-                    "lng": updates["gps_lng"],
-                }
-                await _request(iot, weather_cmd, "StoA_weather", updates)
+        # Outdoor weather — only meaningful with GPS coordinates
+        if updates.get("has_gps"):
+            weather_cmd = {
+                "AtoS_weather": 0,
+                "lat": updates["gps_lat"],
+                "lng": updates["gps_lng"],
+            }
+            await _request(iot, weather_cmd, "StoA_weather", updates)
 
         return updates
 
@@ -289,16 +298,88 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_send_command(self, command: dict) -> None:
         """Send an IoT command then schedule a coordinator refresh."""
         edata = self._edata()
-        auth: AuthResult = edata["auth"]
-        config = edata["config"]
-
-        async with MaveoIoTClient(auth, config, self.device_id) as iot:
-            await iot.subscribe()
-            await iot.send(command)
-            await iot.receive(timeout=1.0)  # drain any immediate response
+        async with self.link.lock:
+            iot, new = await self.link.acquire(edata["auth"], edata["config"])
+            try:
+                if new:
+                    # The stick may not hear a new connection for about 20 s
+                    # (#15): wait until it answers before sending.
+                    status: dict[str, Any] = {}
+                    await _read_status(iot, status, patient=True)
+                    if "is_bluefi" not in status:
+                        raise HomeAssistantError(
+                            f"Maveo stick {self.device_id} is not answering; "
+                            "command not sent"
+                        )
+                await iot.send(command)
+            except HomeAssistantError:
+                raise
+            except Exception as err:
+                await self.link.drop()
+                raise HomeAssistantError(
+                    f"Command to Maveo stick {self.device_id} failed: {err}"
+                ) from err
 
         await asyncio.sleep(2)
         await self.async_request_refresh()
+
+    async def async_shutdown(self) -> None:
+        """Close the MQTT connection when the entry unloads."""
+        await super().async_shutdown()
+        await self.link.close()
+
+
+async def _drain(iot: MaveoIoTClient, updates: dict[str, Any]) -> None:
+    """Store what the stick published on its own since the last exchange."""
+    for _ in range(50):
+        pkt = await iot.receive(timeout=_DRAIN_TIMEOUT)
+        if pkt is None:
+            return
+        if isinstance(d := pkt.get("json"), dict):
+            _store_reply(d, updates)
+
+
+async def _read_status(
+    iot: MaveoIoTClient, updates: dict[str, Any], *, patient: bool
+) -> None:
+    """Ask the door status and store it with the stick type (is_bluefi).
+
+    A BlueFi stick sends a full state dump before StoA_s (which arrives
+    last); a Connect stick sends only StoA_s. The stick type is told by
+    whether any other packet comes first. `patient` is for a new connection:
+    the request is sent again every _STATUS_RESEND_INTERVAL until
+    _FIRST_STATUS_TIMEOUT. Leaves no "is_bluefi" if no status came.
+    """
+    await iot.send(Command.STATUS)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _FIRST_STATUS_TIMEOUT
+    is_bluefi = False
+    for _ in range(_MAX_STATUS_PACKETS):
+        pkt = await iot.receive(
+            timeout=_STATUS_RESEND_INTERVAL if patient else _REPLY_TIMEOUT
+        )
+        while pkt is None:
+            _raise_if_closed(iot)
+            if not patient or loop.time() >= deadline:
+                return
+            await iot.send(Command.STATUS)
+            pkt = await iot.receive(
+                timeout=min(_STATUS_RESEND_INTERVAL, max(0.0, deadline - loop.time()))
+            )
+        d = pkt.get("json")
+        if not isinstance(d, dict):
+            continue
+        _store_reply(d, updates)
+        if "StoA_s" in d:
+            updates["is_bluefi"] = is_bluefi
+            return
+        is_bluefi = True
+
+
+def _raise_if_closed(iot: MaveoIoTClient) -> None:
+    """A receive that got nothing because the broker closed the connection."""
+    if not iot.connected:
+        raise ConnectionError("MQTT connection closed by the broker")
 
 
 async def _request(
@@ -321,6 +402,7 @@ async def _request(
     while (remaining := deadline - loop.time()) > 0:
         pkt = await iot.receive(timeout=remaining)
         if not pkt:
+            _raise_if_closed(iot)
             return None
         d = pkt.get("json")
         if not isinstance(d, dict):

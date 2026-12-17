@@ -90,6 +90,7 @@ async def test_diagnostics_show_why_a_stick_is_unavailable(
     """What a user can attach to an issue when the cloud fails."""
     await add_entry_via_flow(hass)
     stick.reachable = False
+    await stick.disconnect()
     cloud.fail_with = 503
     # The device shows offline after a few polls in a row without an answer.
     now = dt_util.utcnow()

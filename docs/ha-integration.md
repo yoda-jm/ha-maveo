@@ -59,8 +59,10 @@ installs are self-contained.  The root `maveo/` package remains for the CLI.
 | `sensor`  | Guest `<name/id>`    | TTL remaining / expired        | Guest coord.    |
 | `camera`  | Guest `<name/id>` QR | JPEG QR code of the share link | On demand       |
 
-Guest entities are created automatically when a guest appears and become
-unavailable when removed.  The sensor shows TTL countdown with attributes:
+Guest entities are created automatically when a guest appears and are
+removed from the entity registry when the guest is deleted (also at startup,
+for a guest deleted while Home Assistant was stopped). A failed guest fetch
+removes nothing.  The sensor shows TTL countdown with attributes:
 rights, claimed status, app name (nametag1), OS, locale.  The camera entity
 renders the encrypted deep link as a scannable QR code — point the Maveo app
 at it on mobile to import the key.
@@ -72,10 +74,13 @@ at it on mobile to import the key.
 ### Device coordinator (`MaveoDeviceCoordinator`) — 30 s
 
 1. Auto-refresh AWS temp credentials when they expire within 10 min
-2. Open the MQTT WebSocket and send the status request. The REST `status`
+2. Reuse the open MQTT connection (or open it), read what the stick
+   published on its own since the last poll, and send the status request.
+   On a new connection the request is repeated every 5 s for up to 30 s:
+   in #15 the stick answered only ~20 s after a connect. The REST `status`
    is not used: it can say `DISCONNECTED` while the stick answers over MQTT.
 3. If the door status came, send the 9 read commands; each reply is matched
-   to its request by key, with 3 s per request. Then close.
+   to its request by key, with 3 s per request. The connection stays open.
 4. Lay the new values over the last known ones: a read that got no reply
    keeps its last value. An indoor sensor that is no longer paired drops its
    readings.
@@ -83,8 +88,18 @@ at it on mobile to import the key.
    last known state; the device shows offline only after 3 polls in a row
    without a door status (about 1.5 min). Diagnostics show `missed_polls`.
 
-The MQTT session is open for ~3 s × 9 commands, then closed so the stick
-reclaims its own session.  After every command sent by the user, a 2 s wait
+One MQTT connection per stick is kept open (`mqtt_link.py`) and shared by
+polls and commands, under a lock so they never run at the same time. A
+connection the broker closes is reopened at the next exchange, and a PINGREQ
+is sent every 20 s between exchanges.
+
+Measured on a real stick (17 December 2026, integration disabled): the
+stick answered each new connection within 1 s. Connections closed after
+39.9 s (code 1011) because the WebSocket library's own pings got no answer from AWS IoT;
+with those off and a PINGREQ every 20 s, a connection was still open after
+3 min. With neither, the broker closes an idle connection at 90 s (1.5 × the
+60 s MQTT keep-alive, code 1005). Diagnostics show `mqtt.connections_opened` and
+`mqtt.last_connection_lifetime_s`.  After every command sent by the user, a 2 s wait
 is inserted before the next coordinator refresh.
 
 ### Guest coordinator (`MaveoGuestCoordinator`) — 60 s

@@ -2,7 +2,8 @@
 
 import base64
 import os
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from typing import ClassVar
 from urllib.parse import unquote_plus, urlencode
 
@@ -46,21 +47,51 @@ DEVICE_ONLINE_STATES: frozenset[str] = frozenset({"CONNECTED", "new"})
 RIGHTS_RESTRICTED = 0   # geofence-limited (client-side, min 250 m radius)
 RIGHTS_ADMIN      = 1   # unrestricted remote access
 
+# A numeric guest `ttl` above this is a Unix timestamp; at or below it, a
+# number of seconds left. The docs disagree on which one the cloud sends
+# (docs/rest-api.md), and the two never overlap: 10**9 s is 31 years of
+# validity, while every timestamp since September 2001 is above it.
+_TTL_TIMESTAMP_FLOOR = 1_000_000_000
+
 
 @dataclass
 class GuestUser:
     user_id: str
     token: str
     rights: str       # "0" = restricted (geofence), "1" = admin (remote)
-    ttl: str          # unix timestamp string, or "token expired"
+    ttl: str          # Unix timestamp or seconds left (see expires_at), or "token expired"
     nametag1: str = ""   # set by guest app on first activation (device/app name)
     nametag2: str = ""   # set by guest app (OS, e.g. "Android" / "iOS")
     nametag3: str = ""   # set by guest app (locale, e.g. "fr")
+    # When the cloud sent this entry: the origin of a `ttl` in seconds left.
+    fetched_at: float = field(default_factory=time.time, compare=False)
 
     @property
     def is_claimed(self) -> bool:
         """True if the key has been imported into a guest app (nametag1 is set)."""
         return bool(self.nametag1)
+
+    @property
+    def expires_at(self) -> float | None:
+        """Unix time at which the key expires, or None if `ttl` is not a number.
+
+        Handles both forms the docs give for `ttl`: a Unix timestamp, or the
+        seconds left when the cloud answered.
+        """
+        ttl = str(self.ttl).strip()
+        if not ttl.isdigit():
+            return None
+        value = int(ttl)
+        if value > _TTL_TIMESTAMP_FLOOR:
+            return float(value)
+        return self.fetched_at + value
+
+    def is_expired(self, now: float | None = None) -> bool:
+        """True once the key has expired, or when the cloud says "token expired"."""
+        expires_at = self.expires_at
+        if expires_at is None:
+            return True
+        return expires_at <= (time.time() if now is None else now)
 
 
 class APIError(Exception):
@@ -259,10 +290,9 @@ class MaveoClient:
         The link can be shared out-of-band (QR code, SMS, etc.).  Opening it
         on a phone with the Maveo app installed will import the guest key.
 
-        The TTL field in the URL payload is derived from guest.ttl.  If the
-        TTL is a unix timestamp (digits only), it is converted to milliseconds.
-        If it is "token expired", the current time is used (link will appear
-        expired in the app).
+        The TTL field in the URL payload is the key's expiry time
+        (guest.expires_at) in milliseconds.  If guest.ttl is "token expired",
+        the current time is used (link will appear expired in the app).
 
         Encryption: AES-256-CBC with a fixed key embedded in the Maveo app
         binary.  The 16-byte random IV is base64-encoded and prepended to the
@@ -272,11 +302,8 @@ class MaveoClient:
         Returns the full URL string.
         """
         # Derive TTL in milliseconds
-        if guest.ttl.isdigit():
-            ttl_ms = int(guest.ttl) * 1000
-        else:
-            import time
-            ttl_ms = int(time.time() * 1000)
+        expires_at = guest.expires_at
+        ttl_ms = int((time.time() if expires_at is None else expires_at) * 1000)
 
         payload = urlencode({
             "userid":       guest.user_id,

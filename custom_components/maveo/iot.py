@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from typing import ClassVar
 
 import websockets
+from websockets.protocol import State
 
 from .auth import AuthResult
 from .config import Config
@@ -282,9 +283,9 @@ class MaveoIoTClient:
             await client.send(Command.STATUS)
             pkt = await client.receive()
 
-    AWS IoT policy requires MQTT client_id == device_id.
-    WARNING: connecting kicks the stick's own MQTT session; it will reconnect
-    automatically (typically within a few seconds).
+    AWS IoT policy requires MQTT client_id == device_id. Two connections
+    with that id cut each other. The stick does not seem to use it: on
+    17 December 2026 it answered each new connection within 1 s.
     """
 
     def __init__(self, auth: AuthResult, config: Config, device_id: str,
@@ -342,6 +343,11 @@ class MaveoIoTClient:
             additional_headers=headers,
             open_timeout=15,
             ssl=ssl_context,
+            # AWS IoT does not answer WebSocket pings: with the default
+            # 20 s interval, websockets closed every connection after 40 s
+            # (1011 keepalive ping timeout, measured 17 December 2026).
+            # MQTT PINGREQ keeps the connection alive instead.
+            ping_interval=None,
         )
 
         await self._ws.send(_mqtt_connect_packet(self._device_id))
@@ -351,6 +357,15 @@ class MaveoIoTClient:
             raise ConnectionError(f"Expected CONNACK, got: {pkt}")
         if pkt.get("return_code", 1) != 0:
             raise ConnectionError(f"MQTT connection refused, code: {pkt['return_code']}")
+
+    @property
+    def connected(self) -> bool:
+        """True while the WebSocket is open.
+
+        False once the broker closed it, for instance because another client
+        connected with the same client_id.
+        """
+        return self._ws is not None and self._ws.state is State.OPEN
 
     async def subscribe(self, topic: str | None = None) -> dict:
         """
@@ -374,6 +389,10 @@ class MaveoIoTClient:
             return _parse_mqtt_packet(data)
         except (TimeoutError, websockets.exceptions.ConnectionClosed):
             return None
+
+    async def send_ping(self) -> None:
+        """Send MQTT PINGREQ without waiting: the PINGRESP is read later."""
+        await self._ws.send(b"\xc0\x00")
 
     async def ping(self) -> bool:
         """Send MQTT PINGREQ, return True if PINGRESP received."""

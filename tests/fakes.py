@@ -220,7 +220,9 @@ class FakeStick:
     messages the stick sends on its own just before answering it, as it does
     with StoA_s at each change of door state. `reachable=False` makes the WebSocket
     handshake fail, as when AWS IoT is unreachable. `connack_code` is the MQTT
-    CONNACK return code (0 = accepted).
+    CONNACK return code (0 = accepted). `disconnect()` closes the open
+    connections from the broker side, as AWS IoT does when another client
+    connects with the same client id.
 
     Commands are only recorded: nothing here moves a real door.
     """
@@ -235,6 +237,21 @@ class FakeStick:
         self.bluefi = False
         self.ht_sensor: dict[str, Any] | None = None
         self.pushes: dict[str, list[dict[str, Any]]] = {}
+        self.connections: set[ServerConnection] = set()
+        self.pings = 0
+        # Most connections open at the same time.
+        self.max_concurrent = 0
+
+    async def disconnect(self) -> None:
+        for ws in list(self.connections):
+            await ws.close()
+
+    async def publish(self, message: dict[str, Any]) -> None:
+        """Send a state on the stick's own initiative, between polls."""
+        for ws in list(self.connections):
+            await ws.send(
+                iot._mqtt_publish_packet(f"{DEVICE_ID}/rsp", json.dumps(message).encode())
+            )
 
     def process_request(self, connection: ServerConnection, request: Any) -> Any:
         """Refuse the WebSocket handshake while the stick is unreachable."""
@@ -244,6 +261,8 @@ class FakeStick:
         return None
 
     async def handle(self, ws: ServerConnection) -> None:
+        self.connections.add(ws)
+        self.max_concurrent = max(self.max_concurrent, len(self.connections))
         try:
             async for data in ws:
                 if not isinstance(data, bytes):
@@ -252,6 +271,8 @@ class FakeStick:
                     await ws.send(reply)
         except ConnectionClosed:
             pass
+        finally:
+            self.connections.discard(ws)
 
     def _replies_to(self, data: bytes) -> list[bytes]:
         packet_type = data[0] >> 4
@@ -261,6 +282,7 @@ class FakeStick:
         if packet_type == 8:  # SUBSCRIBE
             return [b"\x90\x03\x00\x01\x00"]
         if packet_type == 12:  # PINGREQ
+            self.pings += 1
             return [b"\xd0\x00"]
         if packet_type == 3:  # PUBLISH
             packet = iot._parse_mqtt_packet(data)
