@@ -37,8 +37,8 @@ _READ_COMMANDS = [
 # How long to wait for the reply to one read command.
 _REPLY_TIMEOUT = 3.0
 
-# On a new connection the stick answered only about 20 s after the connect,
-# in the probe of #15; the door status is asked again every
+# On a new connection the stick of #15 answered only about 20 s after the
+# connect (another stick, measured 17 December 2026, answered within 1 s); the door status is asked again every
 # _STATUS_RESEND_INTERVAL until _FIRST_STATUS_TIMEOUT.
 _FIRST_STATUS_TIMEOUT = 30.0
 _STATUS_RESEND_INTERVAL = 5.0

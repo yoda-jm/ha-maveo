@@ -283,9 +283,9 @@ class MaveoIoTClient:
             await client.send(Command.STATUS)
             pkt = await client.receive()
 
-    AWS IoT policy requires MQTT client_id == device_id.
-    WARNING: connecting kicks the stick's own MQTT session; it will reconnect
-    automatically (typically within a few seconds).
+    AWS IoT policy requires MQTT client_id == device_id. Two connections
+    with that id cut each other. The stick does not seem to use it: on
+    17 December 2026 it answered each new connection within 1 s.
     """
 
     def __init__(self, auth: AuthResult, config: Config, device_id: str,
@@ -343,6 +343,11 @@ class MaveoIoTClient:
             additional_headers=headers,
             open_timeout=15,
             ssl=ssl_context,
+            # AWS IoT does not answer WebSocket pings: with the default
+            # 20 s interval, websockets closed every connection after 40 s
+            # (1011 keepalive ping timeout, measured 17 December 2026).
+            # MQTT PINGREQ keeps the connection alive instead.
+            ping_interval=None,
         )
 
         await self._ws.send(_mqtt_connect_packet(self._device_id))
@@ -358,7 +363,7 @@ class MaveoIoTClient:
         """True while the WebSocket is open.
 
         False once the broker closed it, for instance because another client
-        connected with the same client_id and displaced this one.
+        connected with the same client_id.
         """
         return self._ws is not None and self._ws.state is State.OPEN
 

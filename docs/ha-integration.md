@@ -93,10 +93,12 @@ polls and commands, under a lock so they never run at the same time. A
 connection the broker closes is reopened at the next exchange, and a PINGREQ
 is sent every 20 s between exchanges.
 
-Measured on a real stick (17 December 2026, integration disabled, polls
-every 30 s): each connection was answered within 1 s and closed by the
-broker 60-61 s after it opened. Whether the PINGREQs keep it open is not yet
-measured. Diagnostics show `mqtt.connections_opened` and
+Measured on a real stick (17 December 2026, integration disabled): the
+stick answered each new connection within 1 s. Connections closed after
+39.9 s (code 1011) because the WebSocket library's own pings got no answer from AWS IoT;
+with those off and a PINGREQ every 20 s, a connection was still open after
+3 min. With neither, the broker closes an idle connection at 90 s (1.5 × the
+60 s MQTT keep-alive, code 1005). Diagnostics show `mqtt.connections_opened` and
 `mqtt.last_connection_lifetime_s`.  After every command sent by the user, a 2 s wait
 is inserted before the next coordinator refresh.
 

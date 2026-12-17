@@ -1,19 +1,18 @@
 """One MQTT connection per stick, kept open between polls (#15).
 
-AWS IoT only accepts the stick's own id as MQTT client id. Reconnecting at
-every poll, every 30 s, was suspected in #15 of displacing the stick's
-session. The link connects once and reuses the connection for every poll
-and command.
+The link connects once and reuses the connection for every poll and
+command, instead of opening a new one every 30 s.
 
 A lock serializes the exchanges on the link: a command and a poll used to
 open two connections with the same client id, and the second cut the first.
 
 Measured on a real stick (17 December 2026, Home Assistant integration
-disabled): every kept-open connection was answered within 1 s and closed by
-the broker 60-61 s after it opened, with polls every 30 s. The stick was
-not displaced, so a closed connection is simply reopened at the next
-exchange. A PINGREQ every PING_INTERVAL is sent between exchanges, in case
-the broker closes connections it sees no ping on (not yet confirmed).
+disabled): the stick answered every new connection within 1 s. The
+connections closed after 39.9 s (code 1011) because websockets' own
+WebSocket pings got no answer from AWS IoT; with those pings off
+(MaveoIoTClient) and a PINGREQ every PING_INTERVAL, a connection was still
+open after 3 min. Without any PINGREQ, the broker closed an idle connection
+at 90.0 s (code 1005) (1.5 × the 60 s MQTT keep-alive).
 """
 from __future__ import annotations
 

@@ -120,8 +120,9 @@ Implemented in `maveo/client.py::MaveoClient.list_devices()`.
    keep_alive = 60 s
    → CONNACK return_code=0
 
-   WARNING: connecting with device_id kicks the stick's own MQTT session.
-   The stick reconnects automatically within seconds.
+   Two connections with the same client_id cut each other. The stick does
+   not seem to use it: it answered each new connection within 1 s
+   (measured 17 December 2026).
 
 3. MQTT SUBSCRIBE
    topic = {device_id}/rsp        ← device → app responses

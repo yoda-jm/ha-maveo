@@ -73,9 +73,18 @@ connection drop before CONNACK.
 CONNACK response (4 bytes: `0x20 0x02 0x00 0x00`):
 - Return code `0x00` = Connection Accepted ✓
 
-**Note:** Connecting with device_id as client_id temporarily displaces the stick's
-own MQTT session (same client_id conflict). The stick reconnects automatically
-within a few seconds. This is the same behaviour as the real app.
+**Note:** Two connections with the same client_id cut each other: the broker
+closes the older one. It was long assumed that the stick uses this client_id
+too and is displaced by each connection. Measured on 17 December 2026, the
+stick answered every new connection within 1 s, so it does not appear to:
+the connections that closed 30 s after opening were cut by Home Assistant's
+own next poll, which reused the client_id.
+
+Keep-alive: AWS IoT does not answer WebSocket-level pings, so the client
+must not send them (`ping_interval=None`; with websockets' default of 20 s
+it closed every connection after 39.9 s, code 1011). Send MQTT PINGREQ
+instead: without any, the broker closes an idle connection after 90.0 s
+(1.5 × the 60 s keep-alive, code 1005).
 
 ---
 
