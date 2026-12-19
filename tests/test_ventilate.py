@@ -39,11 +39,11 @@ async def test_no_button_without_intermediate_position(
     assert hass.states.get(BUTTON) is None
 
 
-async def test_refused_when_fully_open(
+async def test_refused_at_the_ventilation_position(
     hass: HomeAssistant, cloud: FakeMaveoApi, stick: FakeStick
 ) -> None:
-    """maveo: the drive never goes to the ventilation position from open."""
-    stick.replies["AtoS_s"] = {"StoA_s": 3}
+    """A second AtoS_g 3 there closes the door completely (PR #26 test 5)."""
+    stick.replies["AtoS_s"] = {"StoA_s": 6}
     await add_entry_via_flow(hass)
 
     with pytest.raises(HomeAssistantError):
@@ -51,10 +51,11 @@ async def test_refused_when_fully_open(
     assert {"AtoS_g": 3} not in stick.commands
 
 
-@pytest.mark.parametrize("position", [0, 4, 5])
-async def test_allowed_when_not_fully_open(
+@pytest.mark.parametrize("position", [0, 3, 4, 5])
+async def test_allowed_elsewhere(
     hass: HomeAssistant, cloud: FakeMaveoApi, stick: FakeStick, position: int
 ) -> None:
+    """Stopped, fully open (PR #26 test 3), closed, upper intermediate."""
     stick.replies["AtoS_s"] = {"StoA_s": position}
     await add_entry_via_flow(hass)
 
