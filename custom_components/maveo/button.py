@@ -10,7 +10,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
-from .iot import DOOR_OPEN, Command
+from .iot import DOOR_INTERMEDIATE_CLOSED, Command
 
 
 async def async_setup_entry(
@@ -30,8 +30,8 @@ class MaveoVentilateButton(CoordinatorEntity[MaveoDeviceCoordinator], ButtonEnti
     """Move the door to its ventilation position (AtoS_g 3).
 
     The stick then reports door position 6. The drive needs a learned
-    intermediate OPEN position, and per maveo it never goes to the
-    ventilation position from fully open.
+    intermediate OPEN position. It also goes there from fully open (tested
+    by @nilbaer on a Comfort 380, PR #26).
     """
 
     _attr_has_entity_name = True
@@ -54,9 +54,13 @@ class MaveoVentilateButton(CoordinatorEntity[MaveoDeviceCoordinator], ButtonEnti
         return bool(data.get("online")) and data.get("ime_open") is not False
 
     async def async_press(self) -> None:
-        if (self.coordinator.data or {}).get("door_position") == DOOR_OPEN:
+        # A second AtoS_g 3 at the ventilation position closes the door
+        # completely (tested by @nilbaer, PR #26): a Ventilate button must
+        # not do that.
+        if (
+            self.coordinator.data or {}
+        ).get("door_position") == DOOR_INTERMEDIATE_CLOSED:
             raise HomeAssistantError(
-                "The drive does not go to the ventilation position from fully "
-                "open. Close the door first."
+                "The door is already at the ventilation position."
             )
         await self.coordinator.async_send_command(Command.GARAGE_VENTILATE)

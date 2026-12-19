@@ -126,7 +126,7 @@ All garage commands return `{"StoA_g_r": 1}` as an acknowledgement (not an error
 | Garage OPEN | `{"AtoS_g": 1}` | **confirmed live** |
 | Garage CLOSE | `{"AtoS_g": 2}` | **confirmed live** — was incorrectly documented as 0 |
 | Garage STOP | `{"AtoS_g": 0}` | **confirmed live** — was incorrectly documented as 2 |
-| Garage VENTILATE | `{"AtoS_g": 3}` | **confirmed live** by three Connect stick users (PR #13, thtemme/ha-maveo-cloud): goes to the ventilation position, then `StoA_s` is `6`. Needs a learned intermediate OPEN position; never from fully open (see below) |
+| Garage VENTILATE | `{"AtoS_g": 3}` | **confirmed live** by three Connect stick users (PR #13, thtemme/ha-maveo-cloud): goes to the ventilation position, then `StoA_s` is `6`. Needs a learned intermediate OPEN position (see below) |
 
 ### Read commands (response on rsp topic)
 
@@ -249,16 +249,31 @@ tested it see `StoA_s: 6` (`IntermediateClosed`) afterwards; one reached `5`
 ([ventilation scenario](https://maveo-smart-garage.com/szenarien/lueftungsszenario)): "open"
 there is probably the direction of travel in which the door stops, not its height.
 
-Rules from maveo's own pages:
+What maveo's own pages say:
 
-- The drive never goes to the ventilation position from fully open: "Aus der geöffneten
-  Position fährt das Tor […] nicht in die Lüftungsposition." This likely explains why
-  `AtoS_g:3` did nothing in issue #1, where the door was open.
+- "Aus der geöffneten Position fährt das Tor, selbst bei gültigen Lüftungsbedingungen, nicht
+  in die Lüftungsposition." This is about the automatic ventilation scenario. A manual
+  `AtoS_g:3` from fully open does go to the ventilation position on a Comfort 380 (PR #26,
+  below). It did nothing in issue #1, where the door was open; why is not known.
 - About one drive in ten, the ventilation position is refused for safety; a full open and
-  close clears it.
+  close clears it. Not seen in 20 runs in a row of ventilate then close (PR #26).
 - If the intermediate OPEN position is not programmed, the door can run past it and open
   fully ([FAQ](https://maveo-smart-garage.com/en/help-faq/problem-solving)). The integration
   has no Ventilate button when `StoA_ime_learn` reports `open: 0`.
+
+Tested by @nilbaer on 2026-12-18 (ZAPF Impulse Premium = Marantec Comfort 380, Connect stick
+1.2.0, both intermediate positions learned, automatic ventilation off):
+
+| Door | `AtoS_g:3` result |
+|---|---|
+| Closed | Goes to the ventilation position, then `StoA_s` 6 |
+| Fully open | Goes to the ventilation position |
+| Stopped mid-travel | Goes to the ventilation position, then `StoA_s` 6 |
+| At the ventilation position (6) | **Closes the door completely**, then `StoA_s` 4 |
+
+- From 6, open (1) opens fully and close (2) closes fully.
+- The wall button takes the door from closed to an intermediate position reported as `5`
+  (`IntermediateOpen`).
 
 Feature presence: `StoA_ime_learn` → `open:1, close:1` = both positions taught;
 `open:0, close:0` = not configured. `ime_pos_valid` in `StoA_ventilation` carries the
