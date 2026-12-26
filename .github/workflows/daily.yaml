@@ -19,7 +19,12 @@ jobs:
     uses: ./.github/workflows/hassfest.yaml
 
   codeql:
+    # Started rather than called: code scanning keeps the results of each
+    # calling workflow apart, and then can't compare a pull request with main.
+    runs-on: ubuntu-latest
     permissions:
-      contents: read
-      security-events: write
-    uses: ./.github/workflows/codeql.yaml
+      actions: write
+    steps:
+      - run: gh workflow run codeql.yaml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}

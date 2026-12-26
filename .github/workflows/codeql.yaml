@@ -7,7 +7,7 @@ on:
     branches: [main]
   # No schedule here: GitHub disables a scheduled workflow, pushes included,
   # after 60 days without repository activity. daily.yaml has it instead.
-  workflow_call:
+  workflow_dispatch:
 
 jobs:
   analyze:
