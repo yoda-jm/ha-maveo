@@ -6,7 +6,9 @@
 [![License: MIT](https://img.shields.io/github/license/yoda-jm/ha-maveo)](https://opensource.org/license/mit)
 [![hassfest](https://github.com/yoda-jm/ha-maveo/actions/workflows/hassfest.yaml/badge.svg)](https://github.com/yoda-jm/ha-maveo/actions/workflows/hassfest.yaml)
 [![HACS validation](https://github.com/yoda-jm/ha-maveo/actions/workflows/hacs.yaml/badge.svg)](https://github.com/yoda-jm/ha-maveo/actions/workflows/hacs.yaml)
+[![Tests](https://github.com/yoda-jm/ha-maveo/actions/workflows/tests.yaml/badge.svg)](https://github.com/yoda-jm/ha-maveo/actions/workflows/tests.yaml)
 [![Ruff](https://github.com/yoda-jm/ha-maveo/actions/workflows/lint.yaml/badge.svg)](https://github.com/yoda-jm/ha-maveo/actions/workflows/lint.yaml)
+[![CodeQL](https://github.com/yoda-jm/ha-maveo/actions/workflows/codeql.yaml/badge.svg)](https://github.com/yoda-jm/ha-maveo/actions/workflows/codeql.yaml)
 
 Control your **Marantec Maveo** garage door stick from Home Assistant.
 
