@@ -50,7 +50,7 @@ async def test_diagnostics_redact_secrets(
     cloud.guests.append(dict(GUEST))
     await add_entry_via_flow(hass)
     (entry,) = hass.config_entries.async_entries(DOMAIN)
-    identity_id = hass.data[DOMAIN][entry.entry_id]["auth"].identity_id
+    identity_id = entry.runtime_data.session.auth.identity_id
 
     diag = await diagnostics(hass, hass_client)
 
@@ -59,6 +59,7 @@ async def test_diagnostics_redact_secrets(
         EMAIL,
         PASSWORD,
         identity_id,
+        entry.data["refresh_token"],
         "guest-secret",
         "Alice's phone",
         "SN0001",

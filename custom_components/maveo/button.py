@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -10,19 +9,20 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
+from .data import MaveoConfigEntry
 from .errors import translated
 from .iot import DOOR_INTERMEDIATE_CLOSED, DOOR_INTERMEDIATE_OPEN, Command
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: MaveoConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    edata = hass.data[DOMAIN][entry.entry_id]
+    data = entry.runtime_data
     # Without a learned intermediate OPEN position the drive can run past it
     # and open the door fully (maveo FAQ), so no button for those doors.
     async_add_entities(
-        MaveoVentilateButton(coord, edata["devices"][device_id])
-        for device_id, coord in edata["coordinators"].items()
+        MaveoVentilateButton(coord, data.devices[device_id])
+        for device_id, coord in data.coordinators.items()
         if (coord.data or {}).get("ime_open") is not False
     )
 

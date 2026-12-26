@@ -4,23 +4,24 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .auth import AuthResult, InvalidCredentials, authenticate, refresh
-from .client import APIError, MaveoClient
+from .auth import AuthResult
+from .client import APIError
 from .const import (
     ACCOUNT_POLL_INTERVAL,
     DEVICE_POLL_INTERVAL,
     DOMAIN,
     DOOR_POLL_INTERVAL,
 )
+from .data import MaveoConfigEntry
 from .door import MAX_TRAVEL, Direction, Move
 from .errors import translated
 from .iot import DOOR_CLOSING, DOOR_OPENING, Command, MaveoIoTClient
@@ -118,82 +119,18 @@ _EMPTY: dict[str, Any] = {
 }
 
 
-class _AccountAuth:
-    """Renews the credentials the coordinators of one account share."""
-
-    hass: HomeAssistant
-    _entry: ConfigEntry
-
-    def _edata(self) -> dict:
-        return self.hass.data[DOMAIN][self._entry.entry_id]
-
-    @staticmethod
-    def _needs_refresh(auth: AuthResult) -> bool:
-        expiry = auth.expiration
-        if not expiry.tzinfo:
-            expiry = expiry.replace(tzinfo=UTC)
-        return expiry < datetime.now(UTC) + timedelta(minutes=10)
-
-    async def _refresh_auth_if_needed(self) -> None:
-        edata = self._edata()
-        if not self._needs_refresh(edata["auth"]):
-            return
-
-        # The coordinators of one account share its login. Without the lock,
-        # several of them notice the expiry on the same poll tick and each
-        # runs a full Cognito login concurrently (#7).
-        async with edata["auth_lock"]:
-            # Another coordinator may have refreshed while this one waited.
-            if not self._needs_refresh(edata["auth"]):
-                return
-            new_auth = await self._renew(edata)
-            edata["auth"] = new_auth
-            edata["client"] = MaveoClient(new_auth, edata["config"])
-
-    async def _renew(self, edata: dict) -> AuthResult:
-        """Renew with the refresh token; sign in with the password if rejected.
-
-        Raises ConfigEntryAuthFailed, which starts Home Assistant's reauth
-        flow, only when the password itself is rejected.
-        """
-        refresh_token = edata["auth"].refresh_token
-        if refresh_token:
-            _LOGGER.debug("Refreshing Maveo AWS credentials with the refresh token")
-            try:
-                return await self.hass.async_add_executor_job(
-                    refresh, refresh_token, edata["config"]
-                )
-            except InvalidCredentials as err:
-                _LOGGER.info("Maveo refresh token rejected (%s); signing in again", err)
-
-        # Don't retry a password Cognito already rejected: each coordinator
-        # would try it again, which can lock the account.
-        if edata.get("password_rejected"):
-            raise translated(
-                ConfigEntryAuthFailed, "auth_failed", error="already rejected"
-            )
-
-        _LOGGER.debug("Signing in to Maveo with the password")
-        try:
-            return await self.hass.async_add_executor_job(
-                authenticate, edata["email"], edata["password"], edata["config"]
-            )
-        except InvalidCredentials as err:
-            edata["password_rejected"] = True
-            raise translated(ConfigEntryAuthFailed, "auth_failed", err) from err
-
-
-class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]):
+class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinator for a single Maveo device — MQTT burst-poll."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, device_id: str) -> None:
+    def __init__(self, hass: HomeAssistant, entry: MaveoConfigEntry, device_id: str) -> None:
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=f"Maveo device {device_id}",
             update_interval=_POLL,
         )
-        self._entry = entry
+        self._session = entry.runtime_data.session
         self.device_id = device_id
         # Why the last MQTT poll failed, if it did; shown in diagnostics.
         self.last_mqtt_error: str | None = None
@@ -212,14 +149,8 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
     # ------------------------------------------------------------------
 
     async def _async_update_data(self) -> dict[str, Any]:
-        try:
-            await self._refresh_auth_if_needed()
-        except ConfigEntryAuthFailed:
-            raise
-        except Exception as err:
-            raise translated(UpdateFailed, "cloud_unreachable", err) from err
+        await self._session.async_ensure_valid_for_update()
 
-        edata = self._edata()
         door_only = self.data is not None and self.update_interval == _DOOR_POLL
 
         # The cloud "status" endpoint reports the last AWS IoT lifecycle event
@@ -229,7 +160,7 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
         fresh: dict[str, Any] = {}
         try:
             fresh = await self._fetch_mqtt_state(
-                edata["auth"], edata["config"], door_only
+                self._session.auth, self._session.config, door_only
             )
         except Exception as err:  # noqa: BLE001 - device shows offline, poll continues
             _LOGGER.debug(
@@ -368,9 +299,11 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
 
     async def async_send_command(self, command: dict) -> None:
         """Send an IoT command then schedule a coordinator refresh."""
-        edata = self._edata()
+        await self._session.async_ensure_valid_for_action()
         async with self.link.lock:
-            iot, new = await self.link.acquire(edata["auth"], edata["config"])
+            iot, new = await self.link.acquire(
+                self._session.auth, self._session.config
+            )
             try:
                 if new:
                     # The stick may not hear a new connection for about 20 s
@@ -419,16 +352,16 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
         await self.link.close()
 
 
-class MaveoAccountCoordinator(_AccountAuth, DataUpdateCoordinator[set[str]]):
+class MaveoAccountCoordinator(DataUpdateCoordinator[set[str]]):
     """The ids of the account's sticks; reloads the entry when they change.
 
     A new stick then gets its entities without a restart. A stick must be
     missing from two polls in a row: one bad reply must not unload a door.
-    Its device stays in the registry, where the user can delete it.
+    Its device is deleted then.
     """
 
     def __init__(
-        self, hass: HomeAssistant, entry: ConfigEntry, device_ids: set[str]
+        self, hass: HomeAssistant, entry: MaveoConfigEntry, device_ids: set[str]
     ) -> None:
         super().__init__(
             hass,
@@ -438,20 +371,16 @@ class MaveoAccountCoordinator(_AccountAuth, DataUpdateCoordinator[set[str]]):
             update_interval=timedelta(seconds=ACCOUNT_POLL_INTERVAL),
         )
         self._entry = entry
+        self._session = entry.runtime_data.session
         self._loaded = device_ids
         self._missing: set[str] = set()
         self.data = device_ids
 
     async def _async_update_data(self) -> set[str]:
-        try:
-            await self._refresh_auth_if_needed()
-        except ConfigEntryAuthFailed:
-            raise
-        except Exception as err:
-            raise translated(UpdateFailed, "cloud_unreachable", err) from err
+        await self._session.async_ensure_valid_for_update()
         try:
             devices = await self.hass.async_add_executor_job(
-                self._edata()["client"].list_devices
+                self._session.client.list_devices
             )
         except APIError as err:
             raise translated(UpdateFailed, "cloud_unreachable", err) from err
@@ -468,6 +397,14 @@ class MaveoAccountCoordinator(_AccountAuth, DataUpdateCoordinator[set[str]]):
                 sorted(added),
                 sorted(gone),
             )
+            registry = dr.async_get(self.hass)
+            for device in dr.async_entries_for_config_entry(
+                registry, self._entry.entry_id
+            ):
+                if any((DOMAIN, stick) in device.identifiers for stick in gone):
+                    registry.async_update_device(
+                        device.id, remove_config_entry_id=self._entry.entry_id
+                    )
             self.hass.config_entries.async_schedule_reload(self._entry.entry_id)
         return current
 

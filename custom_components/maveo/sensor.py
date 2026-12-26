@@ -14,7 +14,6 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -24,6 +23,7 @@ from homeassistant.util import dt as dt_util
 from .client import GuestUser
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
+from .data import MaveoConfigEntry
 from .door import Direction, DoorTracker, Travel
 from .guest_coordinator import MaveoGuestCoordinator, async_track_guest_entities
 
@@ -140,14 +140,14 @@ DEVICE_SENSORS: tuple[MaveoSensorDescription, ...] = (
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: MaveoConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    edata = hass.data[DOMAIN][entry.entry_id]
+    data = entry.runtime_data
 
     # Static device sensors
     entities: list[SensorEntity] = []
-    for device_id, coord in edata["coordinators"].items():
-        device = edata["devices"][device_id]
+    for device_id, coord in data.coordinators.items():
+        device = data.devices[device_id]
         for desc in DEVICE_SENSORS:
             entities.append(MaveoDeviceSensor(coord, device, desc))
         entities.extend(
@@ -160,8 +160,8 @@ async def async_setup_entry(
     async_add_entities(entities)
 
     # Dynamic guest sensors — one per guest, created as they appear
-    for device_id, guest_coord in edata["guest_coordinators"].items():
-        device = edata["devices"][device_id]
+    for device_id, guest_coord in data.guest_coordinators.items():
+        device = data.devices[device_id]
         async_track_guest_entities(
             hass,
             entry,

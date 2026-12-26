@@ -5,7 +5,6 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -13,15 +12,16 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
+from .data import MaveoConfigEntry
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: MaveoConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    edata = hass.data[DOMAIN][entry.entry_id]
+    data = entry.runtime_data
     async_add_entities(
-        MaveoConnectivity(coord, edata["devices"][device_id])
-        for device_id, coord in edata["coordinators"].items()
+        MaveoConnectivity(coord, data.devices[device_id])
+        for device_id, coord in data.coordinators.items()
     )
 
 

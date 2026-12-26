@@ -9,15 +9,15 @@ from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import REDACTED, async_redact_data
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import DOMAIN
+from .data import MaveoConfigEntry
 
 TO_REDACT = {
     "email",
     "password",
+    "refresh_token",
     "token",
     "serial",
     "ht_serial",
@@ -31,13 +31,13 @@ TO_REDACT = {
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: MaveoConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    edata = hass.data[DOMAIN][entry.entry_id]
-    auth = edata["auth"]
+    data = entry.runtime_data
+    auth = data.session.auth
     # Error messages can quote request payloads; keep account identifiers out.
-    secrets = [s for s in (edata["email"], auth.identity_id) if s]
+    secrets = [s for s in (entry.data["email"], auth.identity_id) if s]
 
     return {
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
@@ -46,20 +46,20 @@ async def async_get_config_entry_diagnostics(
             device_id: {
                 "device": asdict(device),
                 "state": _coordinator(
-                    edata["coordinators"].get(device_id), secrets
+                    data.coordinators.get(device_id), secrets
                 ),
                 "last_mqtt_error": _mqtt_error(
-                    edata["coordinators"].get(device_id), secrets
+                    data.coordinators.get(device_id), secrets
                 ),
                 "missed_polls": getattr(
-                    edata["coordinators"].get(device_id), "missed_polls", None
+                    data.coordinators.get(device_id), "missed_polls", None
                 ),
-                "mqtt": _mqtt_link(edata["coordinators"].get(device_id)),
+                "mqtt": _mqtt_link(data.coordinators.get(device_id)),
                 "guests": _coordinator(
-                    edata["guest_coordinators"].get(device_id), secrets
+                    data.guest_coordinators.get(device_id), secrets
                 ),
             }
-            for device_id, device in edata["devices"].items()
+            for device_id, device in data.devices.items()
         },
     }
 

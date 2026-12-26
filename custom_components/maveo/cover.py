@@ -6,13 +6,13 @@ from homeassistant.components.cover import (
     CoverEntity,
     CoverEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
+from .data import MaveoConfigEntry
 from .iot import (
     DOOR_CLOSED,
     DOOR_CLOSING,
@@ -30,12 +30,12 @@ _BETWEEN_END_STOPS = (DOOR_STOPPED, DOOR_INTERMEDIATE_OPEN, DOOR_INTERMEDIATE_CL
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: MaveoConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    edata = hass.data[DOMAIN][entry.entry_id]
+    data = entry.runtime_data
     async_add_entities(
-        MaveoGarageDoor(coord, edata["devices"][device_id])
-        for device_id, coord in edata["coordinators"].items()
+        MaveoGarageDoor(coord, data.devices[device_id])
+        for device_id, coord in data.coordinators.items()
     )
 
 

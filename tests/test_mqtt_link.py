@@ -19,7 +19,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.maveo import coordinator as maveo_coordinator
 from custom_components.maveo import mqtt_link
-from custom_components.maveo.const import DEVICE_POLL_INTERVAL, DOMAIN
+from custom_components.maveo.const import DEVICE_POLL_INTERVAL
 
 from .fakes import DEVICE_ID, FakeStick
 
@@ -34,7 +34,7 @@ async def next_poll(hass: HomeAssistant) -> None:
 
 
 def coordinator(hass: HomeAssistant, entry: ConfigEntry):
-    return hass.data[DOMAIN][entry.entry_id]["coordinators"][DEVICE_ID]
+    return entry.runtime_data.coordinators[DEVICE_ID]
 
 
 def state(hass: HomeAssistant, entity_id: str) -> str:

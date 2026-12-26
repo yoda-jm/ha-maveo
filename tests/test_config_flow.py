@@ -24,7 +24,9 @@ async def test_user_flow_creates_entry(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == EMAIL
-    assert result["data"] == {"email": EMAIL, "password": PASSWORD, "region": "EU"}
+    data = dict(result["data"])
+    assert data.pop("refresh_token")
+    assert data == {"email": EMAIL, "password": PASSWORD, "region": "EU"}
 
 
 async def test_wrong_password_shows_invalid_auth(
@@ -130,5 +132,7 @@ async def test_reconfigure_changes_the_region(
     )
     await hass.async_block_till_done()
     assert done["reason"] == "reconfigure_successful"
-    assert dict(entry.data) == {"email": EMAIL, "password": PASSWORD, "region": "US"}
+    assert entry.data["region"] == "US"
+    assert entry.data["password"] == PASSWORD
+    assert entry.data["refresh_token"]
     assert entry.state is ConfigEntryState.LOADED
