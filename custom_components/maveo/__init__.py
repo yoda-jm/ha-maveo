@@ -5,10 +5,12 @@ import asyncio
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.typing import ConfigType
 
 from .auth import AuthError, InvalidCredentials, authenticate
 from .client import APIError, MaveoClient
@@ -19,6 +21,14 @@ from .guest_coordinator import MaveoGuestCoordinator
 from .services import async_register_services
 
 _LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the services, even if no account can be loaded yet."""
+    async_register_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -92,12 +102,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN][entry.entry_id]["guest_coordinators"][device.id] = guest_coord
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    async_register_services(hass)
+    for coord in hass.data[DOMAIN][entry.entry_id]["coordinators"].values():
+        _show_device_details(hass, entry, coord)
 
     account = MaveoAccountCoordinator(hass, entry, {d.id for d in devices})
     # The coordinator only polls while something listens to it.
     entry.async_on_unload(account.async_add_listener(lambda: None))
     return True
+
+
+@callback
+def _show_device_details(
+    hass: HomeAssistant, entry: ConfigEntry, coord: MaveoDeviceCoordinator
+) -> None:
+    """Keep the firmware and serial number of a stick's device page current."""
+    registry = dr.async_get(hass)
+
+    @callback
+    def _update() -> None:
+        data = coord.data or {}
+        details = {
+            field: str(data[key])
+            for field, key in (("sw_version", "firmware"), ("serial_number", "serial"))
+            if data.get(key)
+        }
+        for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+            if details and (DOMAIN, coord.device_id) in device.identifiers:
+                registry.async_update_device(device.id, **details)
+
+    entry.async_on_unload(coord.async_add_listener(_update))
+    _update()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

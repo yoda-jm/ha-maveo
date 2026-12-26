@@ -81,8 +81,8 @@
       "description": "Create a time-limited guest key for a device and return its share link. Administrators only.",
       "fields": {
         "device_id": {
-          "name": "Device ID",
-          "description": "Numeric device ID from the devices list."
+          "name": "Device",
+          "description": "The garage door stick."
         },
         "ttl_hours": {
           "name": "Validity (hours)",
@@ -99,8 +99,8 @@
       "description": "Revoke a guest key from a device. Administrators only.",
       "fields": {
         "device_id": {
-          "name": "Device ID",
-          "description": "Numeric device ID."
+          "name": "Device",
+          "description": "The garage door stick."
         },
         "user_id": {
           "name": "Guest user ID",

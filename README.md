@@ -89,7 +89,7 @@ the device page. Cameras created before this change stay enabled.
 
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
-| `device_id` | ✓ | — | Numeric device ID (from sensor attributes) |
+| `device_id` | ✓ | — | The stick: pick its device in the editor. The numeric Maveo device ID still works |
 | `ttl_hours` | — | 24 | Validity in hours (1–720) |
 | `admin` | — | false | Full remote access without geofence restriction |
 
@@ -101,7 +101,7 @@ script:
     sequence:
       - action: maveo.create_guest
         data:
-          device_id: "YOUR_DEVICE_ID"
+          device_id: YOUR_DEVICE_ID  # pick the device in the visual editor
           ttl_hours: 4
         response_variable: guest
       - action: notify.mobile_app_my_phone
@@ -115,8 +115,28 @@ Revokes a guest key immediately. Only administrators can call it.
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `device_id` | ✓ | Numeric device ID |
+| `device_id` | ✓ | The stick, as above |
 | `user_id` | ✓ | Guest UUID (shown in the guest sensor's attributes) |
+
+### Example: close the garage at night
+
+```yaml
+automation:
+  - alias: Close the garage at night
+    triggers:
+      - trigger: time
+        at: "22:00:00"
+    conditions:
+      - condition: state
+        entity_id: cover.garage_garage_door
+        state: open
+    actions:
+      - action: cover.close_cover
+        target:
+          entity_id: cover.garage_garage_door
+```
+
+The door then moves with nobody watching it: make sure its safety devices work.
 
 ---
 
@@ -129,6 +149,42 @@ Revokes a guest key immediately. Only administrators can call it.
 | Sticks on the account | 10 min — REST |
 | Door position while the door moves | 2 s |
 | After any user command | Immediate refresh (2 s delay) |
+
+---
+
+## Known limitations
+
+- A door moved with a remote or the wall button shows up within about 30 seconds.
+- Opening and closing times are accurate to about 2 seconds, and only full travels started
+  from Home Assistant are timed.
+- Only the sticks the account owns are listed, not the doors someone shared with it.
+- The Maveo Box is not supported.
+
+## Troubleshooting
+
+- **Home Assistant asks to sign in again**: Maveo rejected the stored password. Enter the
+  current one.
+- **Entities are unavailable**: the stick did not answer three checks in a row, 30 seconds
+  apart. Check its WiFi and whether the Maveo app reaches it, then restart the stick. The
+  log says so once, and once more when the stick answers again.
+- **No entity at all**: see [No device found](#no-device-found).
+- **Anything else**: turn on debug logging, reproduce the problem, then attach the log and
+  the [diagnostics](#reporting-a-bug) to an issue. Unlike the diagnostics, the log is not
+  redacted: read it before you share it.
+
+```yaml
+logger:
+  logs:
+    custom_components.maveo: debug
+```
+
+## Removal
+
+1. **Settings → Devices & services → Maveo** → three-dot menu → **Delete**.
+2. Remove **Maveo** from HACS and restart Home Assistant.
+
+Nothing changes on the Maveo account: guest keys stay valid until they expire or you
+revoke them.
 
 ---
 
@@ -203,7 +259,8 @@ Keeping guest keys to administrators, and keeping them out of notifications and 
 from [Mark Wallsgrove](https://github.com/markwallsgrove)'s
 [fork](https://github.com/markwallsgrove/ha-maveo/pull/1). So do Reconfigure and the detection
 of added and removed sticks ([PR 2](https://github.com/markwallsgrove/ha-maveo/pull/2)), and
-the opening and closing times ([PR 3](https://github.com/markwallsgrove/ha-maveo/pull/3)).
+the opening and closing times ([PR 3](https://github.com/markwallsgrove/ha-maveo/pull/3)). The
+device picker of the guest services, the quieter log and parts of this README follow the fork too.
 
 ---
 
