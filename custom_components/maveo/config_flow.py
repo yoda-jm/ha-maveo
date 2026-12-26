@@ -6,8 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
-from homeassistant import config_entries
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 
 from .auth import AuthError, InvalidCredentials, authenticate
 from .config import Region, get_config
@@ -15,7 +14,9 @@ from .const import CONF_REFRESH_TOKEN, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER_SCHEMA = vol.Schema(
+# Home Assistant 2026.10 types its schemas with voluptuous' successor, which the
+# oldest version supported here does not have: hence Any.
+STEP_USER_SCHEMA: Any = vol.Schema(
     {
         vol.Required("email"): str,
         vol.Required("password"): str,
@@ -23,7 +24,7 @@ STEP_USER_SCHEMA = vol.Schema(
     }
 )
 
-def _reconfigure_schema(region: str) -> vol.Schema:
+def _reconfigure_schema(region: str) -> Any:
     return vol.Schema(
         {
             vol.Required("password"): str,
@@ -32,15 +33,15 @@ def _reconfigure_schema(region: str) -> vol.Schema:
     )
 
 
-STEP_REAUTH_SCHEMA = vol.Schema({vol.Required("password"): str})
+STEP_REAUTH_SCHEMA: Any = vol.Schema({vol.Required("password"): str})
 
 
-class MaveoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class MaveoConfigFlow(ConfigFlow, domain=DOMAIN):
     """Config flow for Maveo."""
 
     VERSION = 1
 
-    async def async_step_user(self, user_input: dict | None = None) -> FlowResult:
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -63,13 +64,13 @@ class MaveoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Start when Cognito rejects the stored password."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
-        self, user_input: dict | None = None
-    ) -> FlowResult:
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Ask for the new password of the same account."""
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
@@ -93,8 +94,8 @@ class MaveoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reconfigure(
-        self, user_input: dict | None = None
-    ) -> FlowResult:
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Change the password or the region of the same account."""
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}

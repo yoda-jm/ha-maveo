@@ -20,6 +20,7 @@ from moto.cognitoidentity.models import CognitoIdentityBackend
 from moto.core.base_backend import BackendDict
 from moto.server import ThreadedMotoServer
 from websockets.asyncio.server import serve
+from websockets.typing import Subprotocol
 
 from custom_components.maveo import config as maveo_config
 from custom_components.maveo.const import DOMAIN
@@ -110,7 +111,7 @@ async def stick_server(socket_enabled: None, stick: FakeStick) -> AsyncIterator[
         stick.handle,
         "127.0.0.1",
         0,
-        subprotocols=["mqtt"],
+        subprotocols=[Subprotocol("mqtt")],
         process_request=stick.process_request,
     ) as server:
         host, port = next(iter(server.sockets)).getsockname()[:2]

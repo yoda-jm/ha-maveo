@@ -70,7 +70,8 @@ class DoorTracker:
         if (
             move is not None
             and move.direction is direction
-            and _END.get(start) not in (None, direction)
+            and start in _END
+            and _END[start] is not direction
             and (elapsed := now - move.sent_at) <= MAX_TRAVEL
         ):
             seconds = round(elapsed.total_seconds())

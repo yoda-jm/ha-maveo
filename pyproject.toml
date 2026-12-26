@@ -2,3 +2,28 @@
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["custom_components/maveo"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 100
+exclude_also = ["if TYPE_CHECKING:"]
+
+[tool.mypy]
+strict = true
+python_version = "3.14"
+mypy_path = "."
+explicit_package_bases = true
+
+# Home Assistant's component packages re-export names without __all__.
+[[tool.mypy.overrides]]
+module = "homeassistant.components.*"
+implicit_reexport = true
+
+# Typed, but shipped without a py.typed marker.
+[[tool.mypy.overrides]]
+module = ["Crypto.*", "pytest_homeassistant_custom_component.*"]
+follow_untyped_imports = true

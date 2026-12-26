@@ -23,12 +23,13 @@ ha-maveo/
 │       ├── services.yaml                  ← service schema
 │       ├── strings.json                   ← UI strings
 │       ├── translations/en.json           ← English labels
+│       ├── entity.py                      ← what every entity shares
+│       ├── session.py                     ← account sign-in and token renewal
+│       ├── quality_scale.yaml             ← Home Assistant's quality rules, one by one
 │       ├── auth.py                        ┐
 │       ├── client.py                      │
 │       ├── config.py                      │  bundled library (same files as maveo/)
-│       ├── iot.py                         │
-│       ├── maveopro.py                    │
-│       └── firebase.py                    ┘
+│       └── iot.py                         ┘
 ├── maveo/                                 ← kept for CLI (unchanged)
 ├── cli.py
 └── docs/
@@ -57,7 +58,7 @@ installs are self-contained.  The root `maveo/` package remains for the CLI.
 | Platform  | Entity               | State                          | Update source   |
 |-----------|----------------------|--------------------------------|-----------------|
 | `sensor`  | Guest `<name/id>`    | TTL remaining / expired        | Guest coord.    |
-| `camera`  | Guest `<name/id>` QR | JPEG QR code of the share link | On demand       |
+| `camera`  | Guest QR `<name/id>` | JPEG QR code of the share link | On demand       |
 
 Guest entities are created automatically when a guest appears and are
 removed from the entity registry when the guest is deleted (also at startup,

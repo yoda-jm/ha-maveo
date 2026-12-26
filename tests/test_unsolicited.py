@@ -36,7 +36,9 @@ async def test_pushed_door_state_does_not_shift_replies(
     assert state(hass, "light.garage_light") == "on"
     assert state(hass, "sensor.garage_time_to_close") == "5"
     assert state(hass, "sensor.garage_wifi_signal") == "-61"
-    assert hass.states.get("device_tracker.garage_location").attributes["latitude"] == 51.5
+    location = hass.states.get("device_tracker.garage_location")
+    assert location is not None
+    assert location.attributes["latitude"] == 51.5
     # The pushed state is the newest one: the door is now opening.
     assert state(hass, "cover.garage_garage_door") == "opening"
 

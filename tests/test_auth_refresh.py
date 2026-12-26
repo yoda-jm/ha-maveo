@@ -21,7 +21,8 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.maveo import session as maveo_session
-from custom_components.maveo.auth import AuthError
+from custom_components.maveo.auth import AuthError, authenticate
+from custom_components.maveo.auth import refresh as refresh_credentials
 from custom_components.maveo.const import DEVICE_POLL_INTERVAL, DOMAIN
 
 from .conftest import add_entry_via_flow
@@ -41,16 +42,14 @@ class CognitoCalls:
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch) -> CognitoCalls:
     recorded = CognitoCalls()
-    real_login = maveo_session.authenticate
-    real_refresh = maveo_session.refresh
 
     def login(email: str, password: str, config: Any) -> Any:
         recorded.logins.append(email)
-        return real_login(email, password, config)
+        return authenticate(email, password, config)
 
     def refresh(refresh_token: str, config: Any) -> Any:
         recorded.refreshes.append(refresh_token)
-        return real_refresh(refresh_token, config)
+        return refresh_credentials(refresh_token, config)
 
     monkeypatch.setattr(maveo_session, "authenticate", login)
     monkeypatch.setattr(maveo_session, "refresh", refresh)
@@ -89,8 +88,9 @@ def expire_soon(hass: HomeAssistant, entry: ConfigEntry) -> Any:
 
 def doors(hass: HomeAssistant) -> list[str]:
     return [
-        hass.states.get(entity_id).state
+        door.state
         for entity_id in ("cover.garage_garage_door", "cover.carport_garage_door")
+        if (door := hass.states.get(entity_id)) is not None
     ]
 
 

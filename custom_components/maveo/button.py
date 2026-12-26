@@ -5,13 +5,15 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .client import Device
 from .coordinator import MaveoDeviceCoordinator
 from .data import MaveoConfigEntry
+from .entity import MaveoEntity
 from .errors import translated
 from .iot import DOOR_INTERMEDIATE_CLOSED, DOOR_INTERMEDIATE_OPEN, Command
+
+PARALLEL_UPDATES = 1
 
 
 async def async_setup_entry(
@@ -27,7 +29,7 @@ async def async_setup_entry(
     )
 
 
-class MaveoVentilateButton(CoordinatorEntity[MaveoDeviceCoordinator], ButtonEntity):
+class MaveoVentilateButton(MaveoEntity, ButtonEntity):
     """Move the door to its ventilation position (AtoS_g 3).
 
     The stick then reports door position 6. The drive needs a learned
@@ -35,29 +37,21 @@ class MaveoVentilateButton(CoordinatorEntity[MaveoDeviceCoordinator], ButtonEnti
     by @nilbaer on a Comfort 380, PR #26).
     """
 
-    _attr_has_entity_name = True
     _attr_translation_key = "ventilate"
 
-    def __init__(self, coordinator: MaveoDeviceCoordinator, device) -> None:
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device_id}_ventilate"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, coordinator.device_id)},
-            "name": device.name,
-            "manufacturer": "Marantec",
-            "model": "Maveo",
-        }
+    def __init__(self, coordinator: MaveoDeviceCoordinator, device: Device) -> None:
+        super().__init__(coordinator, device, "ventilate")
 
     @property
     def available(self) -> bool:
-        data = self.coordinator.data or {}
+        data = self.state_data
         return bool(data.get("online")) and data.get("ime_open") is not False
 
     async def async_press(self) -> None:
         # At either intermediate position, AtoS_g 3 closes the door
         # completely (tested by @nilbaer, PR #26): a Ventilate button must
         # not do that.
-        position = (self.coordinator.data or {}).get("door_position")
+        position = self.state_data.get("door_position")
         if position == DOOR_INTERMEDIATE_CLOSED:
             raise translated(HomeAssistantError, "already_ventilating")
         if position == DOOR_INTERMEDIATE_OPEN:

@@ -116,7 +116,7 @@ class MqttLink:
             if self.lock.locked():
                 continue  # an exchange is running: that is activity
             async with self.lock:
-                if not self.is_open:
+                if self._iot is None or not self._iot.connected:
                     continue
                 try:
                     await self._iot.send_ping()

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from typing import Any
 
 import voluptuous as vol
 from homeassistant.core import (
@@ -28,7 +29,8 @@ from .errors import translated
 
 _LOGGER = logging.getLogger(__name__)
 
-_CREATE_SCHEMA = vol.Schema(
+# Any: see config_flow.py.
+_CREATE_SCHEMA: Any = vol.Schema(
     {
         vol.Required("device_id"): cv.string,
         vol.Optional("ttl_hours", default=24): vol.All(
@@ -38,7 +40,7 @@ _CREATE_SCHEMA = vol.Schema(
     }
 )
 
-_REMOVE_SCHEMA = vol.Schema(
+_REMOVE_SCHEMA: Any = vol.Schema(
     {
         vol.Required("device_id"): cv.string,
         vol.Required("user_id"): cv.string,

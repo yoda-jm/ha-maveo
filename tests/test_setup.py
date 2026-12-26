@@ -113,7 +113,7 @@ async def test_guest_keys_become_sensors(
     await add_entry_via_flow(hass)
 
     guests = [
-        s for s in hass.states.async_all("sensor") if s.name.endswith("Guest: Pixel")
+        s for s in hass.states.async_all("sensor") if s.name.endswith("Guest Pixel")
     ]
     assert len(guests) == 1
     assert guests[0].attributes["rights"] == "restricted"

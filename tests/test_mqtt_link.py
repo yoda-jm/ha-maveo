@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from homeassistant.config_entries import ConfigEntry
@@ -20,6 +21,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from custom_components.maveo import coordinator as maveo_coordinator
 from custom_components.maveo import mqtt_link
 from custom_components.maveo.const import DEVICE_POLL_INTERVAL
+from custom_components.maveo.coordinator import MaveoDeviceCoordinator
 
 from .fakes import DEVICE_ID, FakeStick
 
@@ -33,8 +35,9 @@ async def next_poll(hass: HomeAssistant) -> None:
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
-def coordinator(hass: HomeAssistant, entry: ConfigEntry):
-    return entry.runtime_data.coordinators[DEVICE_ID]
+def coordinator(hass: HomeAssistant, entry: ConfigEntry) -> MaveoDeviceCoordinator:
+    found: MaveoDeviceCoordinator = entry.runtime_data.coordinators[DEVICE_ID]
+    return found
 
 
 def state(hass: HomeAssistant, entity_id: str) -> str:
@@ -137,7 +140,7 @@ async def test_new_connection_waits_for_the_stick(
     status = stick.replies.pop("AtoS_s")
     asked = 0
 
-    def answer_third_time(command: dict) -> list[dict]:
+    def answer_third_time(command: dict[str, Any]) -> list[dict[str, Any]]:
         nonlocal asked
         if "AtoS_s" in command:
             asked += 1

@@ -139,6 +139,7 @@ async def test_ttl_as_seconds_left(hass: HomeAssistant, cloud: FakeMaveoApi) -> 
     ]
     assert sensor.state in {"2h 0m", "1h 59m"}
     expires = dt_util.parse_datetime(sensor.attributes["expires_at"])
+    assert expires is not None
     assert abs(expires.timestamp() - (time.time() + 7200)) < 60
 
 
@@ -152,3 +153,20 @@ def test_expires_at_reads_both_forms() -> None:
     assert guest("token expired").is_expired()
     assert guest("3600").is_expired(now=1_800_003_600.0)
     assert not guest("3600").is_expired(now=1_800_003_599.0)
+
+
+async def test_key_takes_the_name_of_the_phone_that_claims_it(
+    hass: HomeAssistant, cloud: FakeMaveoApi
+) -> None:
+    cloud.guests.append(dict(GUEST))
+    await add_entry_via_flow(hass)
+    entity_id = f"sensor.garage_guest_{USER_ID[:8].rstrip('-').replace('-', '_')}"
+    sensor = hass.states.get(entity_id)
+    assert sensor is not None
+    assert sensor.name == f"Garage Guest {USER_ID[:8]}"
+
+    cloud.guests[0]["nametag1"] = "Pixel"
+    await next_guest_poll(hass)
+    sensor = hass.states.get(entity_id)
+    assert sensor is not None
+    assert sensor.name == "Garage Guest Pixel"
