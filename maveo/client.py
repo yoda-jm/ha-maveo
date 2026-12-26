@@ -57,7 +57,8 @@ _TTL_TIMESTAMP_FLOOR = 1_000_000_000
 @dataclass
 class GuestUser:
     user_id: str
-    token: str
+    # Opens the garage: kept out of repr() so that it can't reach the logs.
+    token: str = field(repr=False)
     rights: str       # "0" = restricted (geofence), "1" = admin (remote)
     ttl: str          # Unix timestamp or seconds left (see expires_at), or "token expired"
     nametag1: str = ""   # set by guest app on first activation (device/app name)
@@ -95,7 +96,11 @@ class GuestUser:
 
 
 class APIError(Exception):
-    pass
+    """A REST command failed.
+
+    The message never holds the request or reply body: these can carry a guest
+    token, which opens the garage, and callers log this error.
+    """
 
 
 def decode_guest_link(url: str) -> dict:
@@ -187,7 +192,9 @@ class MaveoClient:
             {"deviceid": device_id, "command": "status"},
         )
         if not isinstance(data, dict):
-            raise APIError(f"Unexpected status reply for {device_id}: {data!r}")
+            raise APIError(
+                f"Unexpected status reply for {device_id}: {type(data).__name__}"
+            )
         return DeviceStatus(
             device=data.get("device", ""),
             mobile=data.get("mobile", ""),
@@ -341,14 +348,11 @@ class MaveoClient:
         try:
             resp = self._session.post(url, json=payload, timeout=10)
         except requests.RequestException as e:
-            raise APIError(
-                f"Request to {url} failed: {e} (payload: {payload})"
-            ) from e
+            raise APIError(f"{payload['command']}: request to {url} failed: {e}") from e
 
         if not resp.ok:
             raise APIError(
-                f"HTTP {resp.status_code} from {url}: {resp.text}"
-                f" (payload: {payload})"
+                f"{payload['command']}: unexpected HTTP {resp.status_code} from {url}"
             )
 
         if resp.status_code == 204 or not resp.content:
@@ -358,8 +362,8 @@ class MaveoClient:
             return resp.json()
         except ValueError as e:
             raise APIError(
-                f"Invalid JSON (HTTP {resp.status_code}) from {url}: {e}"
-                f" (response body: {resp.text!r}, payload: {payload})"
+                f"{payload['command']}: invalid JSON (HTTP {resp.status_code})"
+                f" from {url}: {e}"
             ) from e
 
     def _post_201(self, url: str, payload: dict) -> dict:
@@ -367,20 +371,17 @@ class MaveoClient:
         try:
             resp = self._session.post(url, json=payload, timeout=10)
         except requests.RequestException as e:
-            raise APIError(
-                f"Request to {url} failed: {e} (payload: {payload})"
-            ) from e
+            raise APIError(f"{payload['command']}: request to {url} failed: {e}") from e
 
         if resp.status_code != 201:
             raise APIError(
-                f"HTTP {resp.status_code} from {url}: {resp.text}"
-                f" (payload: {payload})"
+                f"{payload['command']}: unexpected HTTP {resp.status_code} from {url}"
             )
 
         try:
             return resp.json()
         except ValueError as e:
             raise APIError(
-                f"Invalid JSON (HTTP {resp.status_code}) from {url}: {e}"
-                f" (response body: {resp.text!r}, payload: {payload})"
+                f"{payload['command']}: invalid JSON (HTTP {resp.status_code})"
+                f" from {url}: {e}"
             ) from e

@@ -73,8 +73,12 @@ numbers.
 
 ### `maveo.create_guest`
 
-Creates a time-limited guest key for a device. A persistent notification appears with
-the share link, and the guest QR camera entity updates automatically.
+Creates a time-limited guest key for a device. Only administrators can call it
+(automations can too). It returns `user_id`, `link` (the share link) and `expires_at`;
+the guest QR camera entity updates automatically.
+
+The link and the QR code open the garage: share them only with the guest. Every Home
+Assistant user can see the QR camera.
 
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
@@ -82,9 +86,25 @@ the share link, and the guest QR camera entity updates automatically.
 | `ttl_hours` | — | 24 | Validity in hours (1–720) |
 | `admin` | — | false | Full remote access without geofence restriction |
 
+Create a 4-hour key and send its link to a phone:
+
+```yaml
+script:
+  garage_guest_key:
+    sequence:
+      - action: maveo.create_guest
+        data:
+          device_id: "YOUR_DEVICE_ID"
+          ttl_hours: 4
+        response_variable: guest
+      - action: notify.mobile_app_my_phone
+        data:
+          message: "Garage key: {{ guest.link }} (valid until {{ guest.expires_at }})"
+```
+
 ### `maveo.remove_guest`
 
-Revokes a guest key immediately.
+Revokes a guest key immediately. Only administrators can call it.
 
 | Field | Required | Description |
 |-------|----------|-------------|
@@ -165,6 +185,14 @@ pytest
 The fakes are adapted from the ones Mark Wallsgrove
 ([@markwallsgrove](https://github.com/markwallsgrove)) wrote in
 [#17](https://github.com/yoda-jm/ha-maveo/pull/17).
+
+---
+
+## Credits
+
+Keeping guest keys to administrators, and keeping them out of notifications and logs, comes
+from [Mark Wallsgrove](https://github.com/markwallsgrove)'s
+[fork](https://github.com/markwallsgrove/ha-maveo/pull/1).
 
 ---
 

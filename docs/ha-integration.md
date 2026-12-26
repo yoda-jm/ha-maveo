@@ -114,8 +114,8 @@ appear.  Removed guests show as unavailable.
 
 | Service              | Fields                                      | Effect                                           |
 |----------------------|---------------------------------------------|--------------------------------------------------|
-| `maveo.create_guest` | `device_id`, `ttl_hours`, `admin`           | Creates guest, refreshes coordinator, fires HA event + persistent notification with link |
-| `maveo.remove_guest` | `device_id`, `user_id`                      | Removes guest, refreshes coordinator             |
+| `maveo.create_guest` | `device_id`, `ttl_hours`, `admin`           | Admin only. Creates guest, refreshes coordinator, returns `user_id`, `link` and `expires_at` |
+| `maveo.remove_guest` | `device_id`, `user_id`                      | Admin only. Removes guest, refreshes coordinator |
 
 ---
 
