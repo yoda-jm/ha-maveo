@@ -3,8 +3,9 @@ name: Validate with HACS
 on:
   push:
   pull_request:
-  schedule:
-    - cron: "0 0 * * *"
+  # No schedule: GitHub disables a scheduled workflow, pushes included, after
+  # 60 days without repository activity.
+  workflow_dispatch:
 
 jobs:
   validate:
