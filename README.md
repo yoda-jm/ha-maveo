@@ -205,6 +205,16 @@ logger:
     custom_components.maveo: debug
 ```
 
+## Coming from markwallsgrove/ha-maveo
+
+Your account, entities, entity IDs, names and history are kept. In HACS:
+
+1. Open the old **Maveo** and choose **Remove**. HACS asks you to delete the integration's configuration first: choose **Ignore**, and keep the integration in Home Assistant.
+2. Add `https://github.com/yoda-jm/ha-maveo` as a custom repository and download **Maveo**.
+3. Restart Home Assistant.
+
+A **Ventilate** button appears if your door supports it, and guest keys show the name of the phone that uses them.
+
 ## Upgrading from 0.1.0
 
 Automations and templates that use these need a change:
