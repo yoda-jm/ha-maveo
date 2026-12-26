@@ -17,6 +17,7 @@ PLATFORMS = [
 # Poll intervals (seconds)
 DEVICE_POLL_INTERVAL = 30
 GUEST_POLL_INTERVAL = 60
+ACCOUNT_POLL_INTERVAL = 600
 
 # Service names
 SERVICE_CREATE_GUEST = "create_guest"

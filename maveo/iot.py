@@ -253,7 +253,7 @@ def _parse_mqtt_packet(data: bytes) -> dict:
             result["payload"] = raw_payload.decode(errors="replace")
             try:
                 result["json"] = json.loads(raw_payload)
-            except json.JSONDecodeError:
+            except ValueError:  # not JSON, or not even UTF-8
                 pass
 
     elif msg_type == 9 and len(data) >= hdr + 3:  # SUBACK
