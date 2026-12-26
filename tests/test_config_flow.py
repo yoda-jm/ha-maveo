@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -71,3 +72,31 @@ async def test_same_account_twice_aborts(
 
     assert second["type"] is FlowResultType.ABORT
     assert second["reason"] == "already_configured"
+
+
+async def test_reconfigure_changes_the_region(
+    hass: HomeAssistant, cloud: FakeMaveoApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configs = dict(maveo_config._CONFIGS)
+    configs[maveo_config.Region.US] = configs[maveo_config.Region.EU]
+    monkeypatch.setattr(maveo_config, "_CONFIGS", configs)
+    await add_entry_via_flow(hass)
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+
+    form = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    assert form["step_id"] == "reconfigure"
+    wrong = await hass.config_entries.flow.async_configure(
+        form["flow_id"], {"password": "Wrong-password-1", "region": "US"}
+    )
+    assert wrong["errors"] == {"base": "invalid_auth"}
+    assert entry.data["region"] == "EU"
+
+    done = await hass.config_entries.flow.async_configure(
+        form["flow_id"], {"password": PASSWORD, "region": "US"}
+    )
+    await hass.async_block_till_done()
+    assert done["reason"] == "reconfigure_successful"
+    assert dict(entry.data) == {"email": EMAIL, "password": PASSWORD, "region": "US"}
+    assert entry.state is ConfigEntryState.LOADED

@@ -13,8 +13,8 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .auth import AuthResult, InvalidCredentials, authenticate, refresh
-from .client import MaveoClient
-from .const import DEVICE_POLL_INTERVAL, DOMAIN
+from .client import APIError, MaveoClient
+from .const import ACCOUNT_POLL_INTERVAL, DEVICE_POLL_INTERVAL, DOMAIN
 from .iot import Command, MaveoIoTClient
 from .mqtt_link import MqttLink
 
@@ -98,28 +98,11 @@ _EMPTY: dict[str, Any] = {
 }
 
 
-class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Coordinator for a single Maveo device — MQTT burst-poll."""
+class _AccountAuth:
+    """Renews the credentials the coordinators of one account share."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, device_id: str) -> None:
-        super().__init__(
-            hass,
-            _LOGGER,
-            name=f"Maveo device {device_id}",
-            update_interval=timedelta(seconds=DEVICE_POLL_INTERVAL),
-        )
-        self._entry = entry
-        self.device_id = device_id
-        # Why the last MQTT poll failed, if it did; shown in diagnostics.
-        self.last_mqtt_error: str | None = None
-        # Polls in a row that got no door status.
-        self.missed_polls = 0
-        # The MQTT connection, kept open between polls and shared with commands.
-        self.link = MqttLink(device_id)
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
+    hass: HomeAssistant
+    _entry: ConfigEntry
 
     def _edata(self) -> dict:
         return self.hass.data[DOMAIN][self._entry.entry_id]
@@ -176,6 +159,26 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except InvalidCredentials as err:
             edata["password_rejected"] = True
             raise ConfigEntryAuthFailed(f"Maveo password rejected: {err}") from err
+
+
+class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]):
+    """Coordinator for a single Maveo device — MQTT burst-poll."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, device_id: str) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"Maveo device {device_id}",
+            update_interval=timedelta(seconds=DEVICE_POLL_INTERVAL),
+        )
+        self._entry = entry
+        self.device_id = device_id
+        # Why the last MQTT poll failed, if it did; shown in diagnostics.
+        self.last_mqtt_error: str | None = None
+        # Polls in a row that got no door status.
+        self.missed_polls = 0
+        # The MQTT connection, kept open between polls and shared with commands.
+        self.link = MqttLink(device_id)
 
     # ------------------------------------------------------------------
     # DataUpdateCoordinator
@@ -327,6 +330,59 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Close the MQTT connection when the entry unloads."""
         await super().async_shutdown()
         await self.link.close()
+
+
+class MaveoAccountCoordinator(_AccountAuth, DataUpdateCoordinator[set[str]]):
+    """The ids of the account's sticks; reloads the entry when they change.
+
+    A new stick then gets its entities without a restart. A stick must be
+    missing from two polls in a row: one bad reply must not unload a door.
+    Its device stays in the registry, where the user can delete it.
+    """
+
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, device_ids: set[str]
+    ) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name="Maveo account",
+            update_interval=timedelta(seconds=ACCOUNT_POLL_INTERVAL),
+        )
+        self._entry = entry
+        self._loaded = device_ids
+        self._missing: set[str] = set()
+        self.data = device_ids
+
+    async def _async_update_data(self) -> set[str]:
+        try:
+            await self._refresh_auth_if_needed()
+        except ConfigEntryAuthFailed:
+            raise
+        except Exception as err:
+            raise UpdateFailed(f"Auth refresh failed: {err}") from err
+        try:
+            devices = await self.hass.async_add_executor_job(
+                self._edata()["client"].list_devices
+            )
+        except APIError as err:
+            raise UpdateFailed(f"Failed to list devices: {err}") from err
+
+        current = {d.id for d in devices}
+        missing = self._loaded - current
+        added = current - self._loaded
+        gone = missing & self._missing
+        self._missing = missing
+        if added or gone:
+            _LOGGER.info(
+                "The sticks of the Maveo account changed (added: %s, removed: %s); "
+                "reloading",
+                sorted(added),
+                sorted(gone),
+            )
+            self.hass.config_entries.async_schedule_reload(self._entry.entry_id)
+        return current
 
 
 async def _drain(iot: MaveoIoTClient, updates: dict[str, Any]) -> None:

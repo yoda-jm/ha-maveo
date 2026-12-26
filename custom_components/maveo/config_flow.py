@@ -20,6 +20,15 @@ STEP_USER_SCHEMA = vol.Schema(
     }
 )
 
+def _reconfigure_schema(region: str) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required("password"): str,
+            vol.Required("region", default=region): vol.In(["EU", "US"]),
+        }
+    )
+
+
 STEP_REAUTH_SCHEMA = vol.Schema({vol.Required("password"): str})
 
 
@@ -91,6 +100,37 @@ class MaveoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reauth_confirm",
             data_schema=STEP_REAUTH_SCHEMA,
+            description_placeholders={"email": entry.data["email"]},
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict | None = None
+    ) -> FlowResult:
+        """Change the password or the region of the same account."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            try:
+                await self.hass.async_add_executor_job(
+                    authenticate,
+                    entry.data["email"],
+                    user_input["password"],
+                    get_config(Region(user_input["region"])),
+                )
+            except AuthError:
+                errors["base"] = "invalid_auth"
+            except Exception:  # noqa: BLE001
+                errors["base"] = "cannot_connect"
+            else:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates=user_input
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=_reconfigure_schema(entry.data.get("region", "EU")),
             description_placeholders={"email": entry.data["email"]},
             errors=errors,
         )

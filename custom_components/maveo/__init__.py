@@ -7,13 +7,14 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 
 from .auth import AuthError, InvalidCredentials, authenticate
 from .client import APIError, MaveoClient
 from .config import Region, get_config
 from .const import DOMAIN, PLATFORMS
-from .coordinator import MaveoDeviceCoordinator
+from .coordinator import MaveoAccountCoordinator, MaveoDeviceCoordinator
 from .guest_coordinator import MaveoGuestCoordinator
 from .services import async_register_services
 
@@ -92,6 +93,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     async_register_services(hass)
+
+    account = MaveoAccountCoordinator(hass, entry, {d.id for d in devices})
+    # The coordinator only polls while something listens to it.
+    entry.async_on_unload(account.async_add_listener(lambda: None))
     return True
 
 
@@ -101,6 +106,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id)
     return unload_ok
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device: dr.DeviceEntry
+) -> bool:
+    """Let the user delete the device of a stick that left the account."""
+    loaded = hass.data[DOMAIN][entry.entry_id]["devices"]
+    return not any(
+        domain == DOMAIN and device_id in loaded
+        for domain, device_id in device.identifiers
+    )
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

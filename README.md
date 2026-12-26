@@ -44,6 +44,11 @@ Guest entities are created and removed automatically as guest keys are added or 
 4. **Settings → Integrations → Add** → search **Maveo**
 5. Enter your Maveo email, password, and region (EU / US)
 
+To change the password or the region later, choose **Reconfigure** from the integration's menu.
+
+A stick added to the account shows up within 10 minutes. After a stick leaves the account,
+you can delete its device from its page.
+
 ---
 
 ## No device found
@@ -119,6 +124,7 @@ Revokes a guest key immediately. Only administrators can call it.
 |------|----------|
 | Device state (door, light, WiFi…) | 30 s — MQTT burst-poll |
 | Guest key list | 60 s — REST |
+| Sticks on the account | 10 min — REST |
 | After any user command | Immediate refresh (2 s delay) |
 
 ---
@@ -192,7 +198,8 @@ The fakes are adapted from the ones Mark Wallsgrove
 
 Keeping guest keys to administrators, and keeping them out of notifications and logs, comes
 from [Mark Wallsgrove](https://github.com/markwallsgrove)'s
-[fork](https://github.com/markwallsgrove/ha-maveo/pull/1).
+[fork](https://github.com/markwallsgrove/ha-maveo/pull/1). So do Reconfigure and the detection
+of added and removed sticks ([PR 2](https://github.com/markwallsgrove/ha-maveo/pull/2)).
 
 ---
 
