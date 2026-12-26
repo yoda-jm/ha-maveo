@@ -8,9 +8,7 @@ import time
 from datetime import timedelta
 from typing import Any
 
-import boto3
 import pytest
-import websockets
 from homeassistant.components.camera import async_get_image
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -24,7 +22,7 @@ from custom_components.maveo import auth as maveo_auth
 from custom_components.maveo import camera as maveo_camera
 from custom_components.maveo import coordinator as maveo_coordinator
 from custom_components.maveo import iot, mqtt_link
-from custom_components.maveo.auth import AuthError
+from custom_components.maveo.auth import AuthError, InvalidCredentials
 from custom_components.maveo.const import DEVICE_POLL_INTERVAL, DOMAIN
 from custom_components.maveo.iot import Command, MaveoIoTClient
 from custom_components.maveo.sensor import MaveoGuestSensor
@@ -268,7 +266,7 @@ async def test_library_client_on_its_own(
 ) -> None:
     """As the command line tool uses it."""
     session = entry.runtime_data.session
-    async with MaveoIoTClient(session.auth, session.config, DEVICE_ID) as client:
+    async with MaveoIoTClient(session.http, session.auth, session.config, DEVICE_ID) as client:
         await client.subscribe()
         assert await client.ping()
     with pytest.raises(ConnectionError, match="Not connected"):
@@ -284,8 +282,24 @@ async def test_server_that_does_not_speak_mqtt(
     monkeypatch.setattr(stick, "_replies_to", lambda _: [b"\xd0\x00"])
     session = entry.runtime_data.session
     with pytest.raises(ConnectionError, match="Expected CONNACK"):
-        async with MaveoIoTClient(session.auth, session.config, DEVICE_ID):
+        async with MaveoIoTClient(session.http, session.auth, session.config, DEVICE_ID):
             pass
+
+
+async def test_text_frame_is_ignored_and_a_closed_connection_stays_closed(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    link = entry.runtime_data.coordinators[DEVICE_ID].link
+    client = link._iot
+    assert client is not None
+    for ws in stick.connections:
+        await ws.send("not MQTT")
+    assert await client.ping()
+
+    await stick.disconnect()
+    assert await client.receive() is None
+    assert await client.receive() is None
+    assert not client.connected
 
 
 def test_short_mqtt_packets() -> None:
@@ -303,13 +317,15 @@ async def test_tls_is_used_for_the_real_endpoint(
         seen.update(url=url, **kwargs)
         raise OSError("no network in tests")
 
-    monkeypatch.setattr(websockets, "connect", connect)
     session = entry.runtime_data.session
+    monkeypatch.setattr(session.http, "ws_connect", connect)
     monkeypatch.setattr(session, "config", dataclasses.replace(session.config, iot_url=None))
     with pytest.raises(OSError, match="no network"):
-        await MaveoIoTClient(session.auth, session.config, DEVICE_ID).connect()
+        await MaveoIoTClient(session.http, session.auth, session.config, DEVICE_ID).connect()
     assert seen["url"] == f"wss://{session.config.iot_hostname}/mqtt"
-    assert seen["ssl"].check_hostname
+    assert "ssl" not in seen  # the session's default, which checks certificates
+    # AWS IoT does not answer WebSocket pings.
+    assert "heartbeat" not in seen
 
 
 # --- Sign-in ----------------------------------------------------------------
@@ -320,11 +336,10 @@ async def test_cognito_asks_for_more_than_a_password(
 ) -> None:
     """An account with two-step sign-in is not supported."""
 
-    class Challenge:
-        def initiate_auth(self, **_: object) -> dict[str, str]:
-            return {"ChallengeName": "SMS_MFA"}
+    async def challenge(*_: object) -> dict[str, str]:
+        return {"ChallengeName": "SMS_MFA"}
 
-    monkeypatch.setattr(boto3, "client", lambda *_, **__: Challenge())
+    monkeypatch.setattr(maveo_auth, "_call", challenge)
     result = await add_entry_via_flow(hass)
     assert result["errors"] == {"base": "cannot_connect"}
 
@@ -342,9 +357,30 @@ async def test_no_aws_credentials(
         identity_pool_id="eu-central-1:none",
         cognito_endpoint_url=cognito.endpoint_url if url == "moto" else url,
     )
-    tokens = {"IdToken": "x", "AccessToken": "y"}
-    with pytest.raises(AuthError, match="AWS credentials"):
-        await hass.async_add_executor_job(maveo_auth._federate, tokens, "z", config)
+    with pytest.raises(AuthError, match="GetId failed"):
+        await maveo_auth._federate(session.http, {"IdToken": "x"}, "z", config)
+
+
+async def test_reply_that_does_not_come_from_cognito(
+    hass: HomeAssistant, entry: ConfigEntry, cloud: FakeMaveoApi
+) -> None:
+    """A captive portal answers instead: not the password's fault."""
+    cloud.garbage = "<html>"
+    session = entry.runtime_data.session
+    config = dataclasses.replace(
+        session.config,
+        cognito_endpoint_url=session.config.api_admin_url.removesuffix("/admin"),
+    )
+    with pytest.raises(AuthError, match="unexpected reply") as err:
+        await maveo_auth.refresh(session.http, "token", config)
+    assert not isinstance(err.value, InvalidCredentials)
+
+
+async def test_secrets_stay_out_of_logs(entry: ConfigEntry) -> None:
+    auth = entry.runtime_data.session.auth
+    shown = repr(auth)
+    for secret in (auth.id_token, auth.refresh_token, auth.secret_key, auth.session_token):
+        assert secret not in shown
 
 
 async def test_sign_in_needed_during_a_poll_while_cognito_is_down(

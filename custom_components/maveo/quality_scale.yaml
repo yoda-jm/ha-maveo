@@ -70,10 +70,6 @@ rules:
   stale-devices: done
 
   # Platinum
-  async-dependency:
-    status: todo
-    comment: boto3 and requests block, and run in executor threads.
-  inject-websession:
-    status: todo
-    comment: Needs an asynchronous client first.
+  async-dependency: done
+  inject-websession: done
   strict-typing: done

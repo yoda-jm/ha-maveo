@@ -7,6 +7,7 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .auth import AuthError, InvalidCredentials, authenticate
 from .config import Region, get_config
@@ -121,8 +122,11 @@ class MaveoConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> tuple[str | None, dict[str, str]]:
         """Sign in; return the refresh token, or None and the form errors."""
         try:
-            auth = await self.hass.async_add_executor_job(
-                authenticate, email, password, get_config(Region(region))
+            auth = await authenticate(
+                async_get_clientsession(self.hass),
+                email,
+                password,
+                get_config(Region(region)),
             )
         except InvalidCredentials:
             return None, {"base": "invalid_auth"}

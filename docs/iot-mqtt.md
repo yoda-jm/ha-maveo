@@ -81,7 +81,7 @@ the connections that closed 30 s after opening were cut by Home Assistant's
 own next poll, which reused the client_id.
 
 Keep-alive: AWS IoT does not answer WebSocket-level pings, so the client
-must not send them (`ping_interval=None`; with websockets' default of 20 s
+must not send them (no aiohttp `heartbeat`; with the `websockets` library's default of 20 s
 it closed every connection after 39.9 s, code 1011). Send MQTT PINGREQ
 instead: without any, the broker closes an idle connection after 90.0 s
 (1.5 × the 60 s keep-alive, code 1005).

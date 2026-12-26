@@ -15,15 +15,11 @@ import asyncio
 import hashlib
 import hmac
 import json
-import ssl
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, ClassVar, Self
 
-import websockets
-from websockets.asyncio.client import ClientConnection
-from websockets.protocol import State
-from websockets.typing import Data, Subprotocol
+import aiohttp
 
 from .auth import AuthResult
 from .config import Config
@@ -280,7 +276,7 @@ class MaveoIoTClient:
     only useful for checking device online state before connecting.
 
     Usage (async):
-        async with MaveoIoTClient(auth, config, device_id) as client:
+        async with MaveoIoTClient(session, auth, config, device_id) as client:
             await client.send(Command.STATUS)
             pkt = await client.receive()
 
@@ -289,20 +285,21 @@ class MaveoIoTClient:
     17 December 2026 it answered each new connection within 1 s.
     """
 
-    def __init__(self, auth: AuthResult, config: Config, device_id: str,
-                 _device_session: str = ""):
-        """
-        Parameters
-        ----------
-        auth          : AuthResult from maveo.auth.authenticate()
-        config        : Config from maveo.config.get_config()
-        device_id     : numeric device ID string from list_devices()
-        _device_session: deprecated, ignored — kept for backwards compatibility
-        """
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        auth: AuthResult,
+        config: Config,
+        device_id: str,
+    ) -> None:
+        self._session   = session
         self._auth      = auth
         self._config    = config
         self._device_id = device_id
-        self._ws: ClientConnection | None = None
+        self._ws: aiohttp.ClientWebSocketResponse | None = None
+        self._reader: asyncio.Task[None] | None = None
+        # Packets not read yet, then None once the connection is closed.
+        self._incoming: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._cmd_topic = f"{device_id}/cmd"
         self._rsp_topic = f"{device_id}/rsp"
 
@@ -331,33 +328,45 @@ class MaveoIoTClient:
             session_token = self._auth.session_token,
         )
         url = self._config.iot_url or f"wss://{self._config.iot_hostname}/mqtt"
-        ssl_context = None
-        if url.startswith("wss://"):
-            # Create SSL context in executor to avoid blocking the event loop
-            # (load_default_certs / set_default_verify_paths do blocking I/O)
-            ssl_context = await asyncio.get_running_loop().run_in_executor(
-                None, ssl.create_default_context,
+        # No `heartbeat`: AWS IoT does not answer WebSocket pings, and a client
+        # that sends them closes the connection for lack of an answer (after
+        # 40 s with websockets' defaults, measured 17 December 2026).
+        # MQTT PINGREQ keeps the connection alive instead.
+        async with asyncio.timeout(15):
+            self._ws = await self._session.ws_connect(
+                url, protocols=("mqtt",), headers=headers
             )
-        self._ws = await websockets.connect(
-            url,
-            subprotocols=[Subprotocol("mqtt")],
-            additional_headers=headers,
-            open_timeout=15,
-            ssl=ssl_context,
-            # AWS IoT does not answer WebSocket pings: with the default
-            # 20 s interval, websockets closed every connection after 40 s
-            # (1011 keepalive ping timeout, measured 17 December 2026).
-            # MQTT PINGREQ keeps the connection alive instead.
-            ping_interval=None,
+        self._incoming = asyncio.Queue()
+        self._reader = asyncio.create_task(
+            self._read(self._ws, self._incoming), name=f"maveo {self._device_id} reader"
         )
 
-        await self._connection().send(_mqtt_connect_packet(self._device_id))
+        await self._connection().send_bytes(_mqtt_connect_packet(self._device_id))
         data = await self._recv(10)
         pkt  = _parse_mqtt_packet(data)
         if pkt.get("type") != "CONNACK":
             raise ConnectionError(f"Expected CONNACK, got: {pkt}")
         if pkt.get("return_code", 1) != 0:
             raise ConnectionError(f"MQTT connection refused, code: {pkt['return_code']}")
+
+    @staticmethod
+    async def _read(
+        ws: aiohttp.ClientWebSocketResponse, incoming: asyncio.Queue[bytes | None]
+    ) -> None:
+        """Queue what arrives until the connection closes.
+
+        aiohttp only notices that the broker closed the connection while
+        something reads it. Without this task, that would go unseen between
+        two polls.
+        """
+        try:
+            async for message in ws:
+                # MQTT is binary. A text frame is not from a broker, and a lost
+                # connection (ERROR) ends the loop.
+                if message.type is aiohttp.WSMsgType.BINARY:
+                    incoming.put_nowait(message.data)
+        finally:
+            incoming.put_nowait(None)
 
     @property
     def connected(self) -> bool:
@@ -366,16 +375,21 @@ class MaveoIoTClient:
         False once the broker closed it, for instance because another client
         connected with the same client_id.
         """
-        return self._ws is not None and self._ws.state is State.OPEN
+        return self._reader is not None and not self._reader.done()
 
-    def _connection(self) -> ClientConnection:
+    def _connection(self) -> aiohttp.ClientWebSocketResponse:
         if self._ws is None:
             raise ConnectionError("Not connected")
         return self._ws
 
     async def _recv(self, timeout: float) -> bytes:
-        data: Data = await asyncio.wait_for(self._connection().recv(), timeout)
-        return data.encode() if isinstance(data, str) else data
+        self._connection()
+        async with asyncio.timeout(timeout):
+            data = await self._incoming.get()
+        if data is None:
+            self._incoming.put_nowait(None)  # for the next call
+            raise ConnectionError("The connection is closed")
+        return data
 
     async def subscribe(self, topic: str | None = None) -> dict[str, Any]:
         """
@@ -383,33 +397,38 @@ class MaveoIoTClient:
         Defaults to {device_id}/rsp — the device response topic.
         """
         topic = topic or self._rsp_topic
-        await self._connection().send(_mqtt_subscribe_packet(topic, packet_id=1))
+        await self._connection().send_bytes(_mqtt_subscribe_packet(topic, packet_id=1))
         data = await self._recv(10)
         return _parse_mqtt_packet(data)
 
-    async def send(self, command: Mapping[str, Any]) -> None:
-        """Publish a command to {session}/cmd."""
-        payload = json.dumps(command).encode()
-        await self._connection().send(_mqtt_publish_packet(self._cmd_topic, payload))
+    async def send(self, command: Mapping[str, Any], topic: str | None = None) -> None:
+        """Publish a command, to {device_id}/cmd by default."""
+        packet = _mqtt_publish_packet(
+            topic or self._cmd_topic, json.dumps(command).encode()
+        )
+        await self._connection().send_bytes(packet)
 
     async def receive(self, timeout: float = 5.0) -> dict[str, Any] | None:
         """Wait for an incoming MQTT packet. Returns None on timeout or connection close."""
         try:
             return _parse_mqtt_packet(await self._recv(timeout))
-        except (TimeoutError, websockets.exceptions.ConnectionClosed):
+        except (TimeoutError, ConnectionError):
             return None
 
     async def send_ping(self) -> None:
         """Send MQTT PINGREQ without waiting: the PINGRESP is read later."""
-        await self._connection().send(b"\xc0\x00")
+        await self._connection().send_bytes(b"\xc0\x00")
 
     async def ping(self) -> bool:
         """Send MQTT PINGREQ, return True if PINGRESP received."""
-        await self._connection().send(b"\xc0\x00")
+        await self._connection().send_bytes(b"\xc0\x00")
         pkt = await self.receive(timeout=5.0)
         return pkt is not None and pkt.get("type") == "PINGRESP"
 
     async def close(self) -> None:
-        if self._ws:
-            await self._ws.close()
-            self._ws = None
+        ws, self._ws = self._ws, None
+        reader, self._reader = self._reader, None
+        if ws is not None:
+            await ws.close()  # ends the reader
+        if reader is not None:
+            await reader

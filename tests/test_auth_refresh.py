@@ -43,13 +43,13 @@ class CognitoCalls:
 def calls(monkeypatch: pytest.MonkeyPatch) -> CognitoCalls:
     recorded = CognitoCalls()
 
-    def login(email: str, password: str, config: Any) -> Any:
+    async def login(http: Any, email: str, password: str, config: Any) -> Any:
         recorded.logins.append(email)
-        return authenticate(email, password, config)
+        return await authenticate(http, email, password, config)
 
-    def refresh(refresh_token: str, config: Any) -> Any:
+    async def refresh(http: Any, refresh_token: str, config: Any) -> Any:
         recorded.refreshes.append(refresh_token)
-        return refresh_credentials(refresh_token, config)
+        return await refresh_credentials(http, refresh_token, config)
 
     monkeypatch.setattr(maveo_session, "authenticate", login)
     monkeypatch.setattr(maveo_session, "refresh", refresh)
@@ -241,7 +241,7 @@ async def test_cognito_outage_matters_only_once_the_credentials_expired(
     minutes_left: int,
     works: bool,
 ) -> None:
-    def down(*_: object) -> None:
+    async def down(*_: object) -> None:
         raise AuthError("Cognito is down")
 
     monkeypatch.setattr(maveo_session, "refresh", down)

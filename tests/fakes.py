@@ -3,15 +3,13 @@
 - Cognito (user pool + identity pool) is a moto server on 127.0.0.1.
 - The REST admin API is a local aiohttp server.
 - The stick's MQTT-over-WebSocket endpoint is a local `websockets` server.
-  aiohttp would refuse the handshake: the client sends the Host header twice
-  (once from the URL, once among the SigV4 headers), which AWS IoT accepts.
 
-The integration runs unpatched against them: boto3, requests and websockets
-make real network calls, only to 127.0.0.1.
+The integration runs unpatched against them: its aiohttp session makes real
+network calls, only to 127.0.0.1. boto3 only prepares the Cognito server.
 
 Adapted from the fakes written by Mark Wallsgrove (@markwallsgrove) in
-https://github.com/yoda-jm/ha-maveo/pull/17, rewritten for the current
-boto3/requests/websockets clients.
+https://github.com/yoda-jm/ha-maveo/pull/17, since
+rewritten.
 """
 
 from __future__ import annotations
