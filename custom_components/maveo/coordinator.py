@@ -428,7 +428,8 @@ def _store_reply(d: dict[str, Any], updates: dict[str, Any]) -> None:
     if "StoA_ttc_r" in d:
         updates["ttc_minutes"] = d["StoA_ttc_r"]
     if d.get("StoA_buzzer_r") is not None:
-        updates["buzzer_on"] = bool(d["StoA_buzzer_r"])
+        # Sent as a string: bool("0") would be True.
+        updates["buzzer_on"] = str(d["StoA_buzzer_r"]) != "0"
     if d.get("StoA_gps") == 0 and d.get("lat") is not None:
         updates["gps_lat"] = d["lat"]
         updates["gps_lng"] = d.get("lng")

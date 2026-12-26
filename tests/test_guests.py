@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from datetime import timedelta
 
+from homeassistant.components.camera import async_get_image
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -58,6 +59,27 @@ async def test_deleted_guest_entities_are_removed(
     assert guest_entities(hass) == set()
     for entity_id in entities:
         assert hass.states.get(entity_id) is None
+
+
+async def test_qr_camera_shows_the_key_only_once_enabled(
+    hass: HomeAssistant, cloud: FakeMaveoApi
+) -> None:
+    cloud.guests.append(dict(GUEST))
+    await add_entry_via_flow(hass)
+    assert not hass.states.async_all("camera")
+
+    registry = er.async_get(hass)
+    (entity_id,) = [e for e in guest_entities(hass) if e.startswith("camera.")]
+    entity = registry.async_get(entity_id)
+    assert entity is not None
+    assert entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+    registry.async_update_entity(entity_id, disabled_by=None)
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    image = await async_get_image(hass, entity_id)
+    assert image.content.startswith(b"\xff\xd8")  # JPEG
 
 
 async def test_failed_fetch_keeps_guest_entities(

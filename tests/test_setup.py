@@ -185,3 +185,19 @@ async def test_unload(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"), [("0", "off"), ("1", "on"), (0, "off"), (1, "on")]
+)
+async def test_buzzer_state_sent_as_a_string(
+    hass: HomeAssistant,
+    cloud: FakeMaveoApi,
+    stick: FakeStick,
+    reply: str | int,
+    expected: str,
+) -> None:
+    # A real stick sends "0" as a string (docs/iot-mqtt.md).
+    stick.replies["AtoS_buzzer_r"] = {"StoA_buzzer_r": reply}
+    await add_entry_via_flow(hass)
+    assert state(hass, "sensor.garage_buzzer") == expected

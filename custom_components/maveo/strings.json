@@ -63,7 +63,7 @@
   "services": {
     "create_guest": {
       "name": "Create guest key",
-      "description": "Create a time-limited guest key for a device and display its QR code.",
+      "description": "Create a time-limited guest key for a device and return its share link. Administrators only.",
       "fields": {
         "device_id": {
           "name": "Device ID",
@@ -81,7 +81,7 @@
     },
     "remove_guest": {
       "name": "Remove guest key",
-      "description": "Revoke a guest key from a device.",
+      "description": "Revoke a guest key from a device. Administrators only.",
       "fields": {
         "device_id": {
           "name": "Device ID",
