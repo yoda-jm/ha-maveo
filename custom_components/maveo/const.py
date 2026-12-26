@@ -16,6 +16,7 @@ PLATFORMS = [
 
 # Poll intervals (seconds)
 DEVICE_POLL_INTERVAL = 30
+DOOR_POLL_INTERVAL = 2  # while the door moves
 GUEST_POLL_INTERVAL = 60
 ACCOUNT_POLL_INTERVAL = 600
 
