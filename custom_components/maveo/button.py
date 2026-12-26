@@ -10,7 +10,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
-from .iot import DOOR_INTERMEDIATE_CLOSED, Command
+from .iot import DOOR_INTERMEDIATE_CLOSED, DOOR_INTERMEDIATE_OPEN, Command
 
 
 async def async_setup_entry(
@@ -54,13 +54,17 @@ class MaveoVentilateButton(CoordinatorEntity[MaveoDeviceCoordinator], ButtonEnti
         return bool(data.get("online")) and data.get("ime_open") is not False
 
     async def async_press(self) -> None:
-        # A second AtoS_g 3 at the ventilation position closes the door
+        # At either intermediate position, AtoS_g 3 closes the door
         # completely (tested by @nilbaer, PR #26): a Ventilate button must
         # not do that.
-        if (
-            self.coordinator.data or {}
-        ).get("door_position") == DOOR_INTERMEDIATE_CLOSED:
+        position = (self.coordinator.data or {}).get("door_position")
+        if position == DOOR_INTERMEDIATE_CLOSED:
             raise HomeAssistantError(
                 "The door is already at the ventilation position."
+            )
+        if position == DOOR_INTERMEDIATE_OPEN:
+            raise HomeAssistantError(
+                "From the intermediate position, Ventilate would close the "
+                "door. Open or close it first."
             )
         await self.coordinator.async_send_command(Command.GARAGE_VENTILATE)
