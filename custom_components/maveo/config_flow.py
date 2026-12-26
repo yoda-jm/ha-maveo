@@ -9,8 +9,8 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .auth import AuthError, InvalidCredentials, authenticate
-from .config import Region, get_config
+from .api.auth import AuthError, InvalidCredentials, authenticate
+from .api.config import Region, get_config
 from .const import CONF_REFRESH_TOKEN, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)

@@ -5,7 +5,7 @@ from homeassistant.components.device_tracker import SourceType, TrackerEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .client import Device
+from .api.client import Device
 from .coordinator import MaveoDeviceCoordinator
 from .data import MaveoConfigEntry
 from .entity import MaveoEntity

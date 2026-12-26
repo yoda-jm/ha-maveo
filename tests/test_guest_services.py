@@ -19,7 +19,7 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
-from custom_components.maveo.client import GuestUser, decode_guest_link
+from custom_components.maveo.api.client import GuestUser, decode_guest_link
 
 from .fakes import DEVICE_ID, FakeMaveoApi
 

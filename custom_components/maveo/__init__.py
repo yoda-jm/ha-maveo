@@ -10,8 +10,8 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
-from .auth import AuthError, InvalidCredentials
-from .client import APIError
+from .api.auth import AuthError, InvalidCredentials
+from .api.client import APIError
 from .const import DOMAIN, PLATFORMS
 from .coordinator import MaveoAccountCoordinator, MaveoDeviceCoordinator
 from .data import MaveoConfigEntry, MaveoData

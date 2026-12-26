@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
 
-from .client import Device
+from .api.client import Device
 from .session import MaveoSession
 
 if TYPE_CHECKING:

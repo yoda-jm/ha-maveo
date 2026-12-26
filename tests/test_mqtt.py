@@ -11,7 +11,7 @@ import json
 from hypothesis import given
 from hypothesis import strategies as st
 
-from custom_components.maveo import iot
+from custom_components.maveo.api import iot
 
 json_values = st.recursive(
     st.none() | st.booleans() | st.integers() | st.text(),

@@ -11,7 +11,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .client import GuestUser
+from .api.client import GuestUser
 from .const import DOMAIN, GUEST_POLL_INTERVAL
 from .data import MaveoConfigEntry
 from .errors import translated

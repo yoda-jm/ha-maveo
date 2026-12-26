@@ -6,12 +6,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .client import Device
+from .api.client import Device
+from .api.iot import DOOR_INTERMEDIATE_CLOSED, DOOR_INTERMEDIATE_OPEN, Command
 from .coordinator import MaveoDeviceCoordinator
 from .data import MaveoConfigEntry
 from .entity import MaveoEntity
 from .errors import translated
-from .iot import DOOR_INTERMEDIATE_CLOSED, DOOR_INTERMEDIATE_OPEN, Command
 
 PARALLEL_UPDATES = 1
 

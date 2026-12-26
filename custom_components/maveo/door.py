@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from .iot import DOOR_CLOSED, DOOR_CLOSING, DOOR_OPEN, DOOR_OPENING
+from .api.iot import DOOR_CLOSED, DOOR_CLOSING, DOOR_OPEN, DOOR_OPENING
 
 # A travel that seems to take longer was not followed from start to end.
 MAX_TRAVEL = timedelta(minutes=2)

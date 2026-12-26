@@ -152,7 +152,7 @@ def decode_guest_link(url: str) -> dict[str, Any]:
 class MaveoClient:
     """
     High-level client for the Maveo cloud API.
-    Requires a valid AuthResult from maveo.auth.authenticate().
+    Requires a valid AuthResult from auth.authenticate().
     """
 
     def __init__(

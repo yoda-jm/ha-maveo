@@ -22,7 +22,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service import async_register_admin_service
 
-from .client import RIGHTS_ADMIN, RIGHTS_RESTRICTED, APIError
+from .api.client import RIGHTS_ADMIN, RIGHTS_RESTRICTED, APIError
 from .const import DOMAIN, SERVICE_CREATE_GUEST, SERVICE_REMOVE_GUEST
 from .data import MaveoData
 from .errors import translated

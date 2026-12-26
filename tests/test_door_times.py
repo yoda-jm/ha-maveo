@@ -16,15 +16,15 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.maveo import coordinator as maveo_coordinator
 from custom_components.maveo import sensor as maveo_sensor
-from custom_components.maveo.const import DEVICE_POLL_INTERVAL
-from custom_components.maveo.door import Direction, DoorTracker, Move, Travel
-from custom_components.maveo.iot import (
+from custom_components.maveo.api.iot import (
     DOOR_CLOSED,
     DOOR_CLOSING,
     DOOR_OPEN,
     DOOR_OPENING,
     DOOR_STOPPED,
 )
+from custom_components.maveo.const import DEVICE_POLL_INTERVAL
+from custom_components.maveo.door import Direction, DoorTracker, Move, Travel
 
 from .fakes import FakeStick
 

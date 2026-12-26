@@ -7,7 +7,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .client import Device, GuestUser
+from .api.client import Device, GuestUser
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
 from .guest_coordinator import MaveoGuestCoordinator

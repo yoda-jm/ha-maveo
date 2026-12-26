@@ -417,7 +417,7 @@ travel afterwards, and no maveo page mentions it.
 5. Send MQTT PUBLISH to `{device_id}/cmd` with command JSON
 6. Receive MQTT PUBLISH on `{device_id}/rsp` with response JSON
 
-Implemented in `maveo/iot.py` (`MaveoIoTClient`).
+Implemented in `custom_components/maveo/api/iot.py` (`MaveoIoTClient`).
 
 ---
 

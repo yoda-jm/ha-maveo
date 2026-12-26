@@ -28,9 +28,9 @@ from typing import Any
 
 from aiohttp import ClientSession
 
-from .auth import AuthResult
-from .config import Config
-from .iot import MaveoIoTClient
+from .api.auth import AuthResult
+from .api.config import Config
+from .api.iot import MaveoIoTClient
 
 _LOGGER = logging.getLogger(__name__)
 
