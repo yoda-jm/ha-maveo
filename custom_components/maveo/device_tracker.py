@@ -2,22 +2,22 @@
 from __future__ import annotations
 
 from homeassistant.components.device_tracker import SourceType, TrackerEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
+from .data import MaveoConfigEntry
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: MaveoConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    edata = hass.data[DOMAIN][entry.entry_id]
+    data = entry.runtime_data
     async_add_entities(
-        MaveoGarageLocation(coord, edata["devices"][device_id])
-        for device_id, coord in edata["coordinators"].items()
+        MaveoGarageLocation(coord, data.devices[device_id])
+        for device_id, coord in data.coordinators.items()
         # Only create location entity if GPS data will be available (optimistic)
     )
 

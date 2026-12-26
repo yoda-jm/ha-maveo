@@ -2,23 +2,23 @@
 from __future__ import annotations
 
 from homeassistant.components.light import ColorMode, LightEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
+from .data import MaveoConfigEntry
 from .iot import Command
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: MaveoConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    edata = hass.data[DOMAIN][entry.entry_id]
+    data = entry.runtime_data
     async_add_entities(
-        MaveoGarageLight(coord, edata["devices"][device_id])
-        for device_id, coord in edata["coordinators"].items()
+        MaveoGarageLight(coord, data.devices[device_id])
+        for device_id, coord in data.coordinators.items()
     )
 
 

@@ -11,7 +11,7 @@ from homeassistant.data_entry_flow import FlowResult
 
 from .auth import AuthError, InvalidCredentials, authenticate
 from .config import Region, get_config
-from .const import DOMAIN
+from .const import CONF_REFRESH_TOKEN, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,13 +46,13 @@ class MaveoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             await self.async_set_unique_id(user_input["email"].lower())
             self._abort_if_unique_id_configured()
-            errors = await self._async_check_sign_in(
+            token, errors = await self._async_sign_in(
                 user_input["email"], user_input["password"], user_input["region"]
             )
             if not errors:
                 return self.async_create_entry(
                     title=user_input["email"],
-                    data=user_input,
+                    data={**user_input, CONF_REFRESH_TOKEN: token},
                 )
 
         return self.async_show_form(
@@ -75,14 +75,14 @@ class MaveoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            errors = await self._async_check_sign_in(
+            token, errors = await self._async_sign_in(
                 entry.data["email"],
                 user_input["password"],
                 entry.data.get("region", "EU"),
             )
             if not errors:
                 return self.async_update_reload_and_abort(
-                    entry, data_updates={"password": user_input["password"]}
+                    entry, data_updates={**user_input, CONF_REFRESH_TOKEN: token}
                 )
 
         return self.async_show_form(
@@ -100,12 +100,12 @@ class MaveoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            errors = await self._async_check_sign_in(
+            token, errors = await self._async_sign_in(
                 entry.data["email"], user_input["password"], user_input["region"]
             )
             if not errors:
                 return self.async_update_reload_and_abort(
-                    entry, data_updates=user_input
+                    entry, data_updates={**user_input, CONF_REFRESH_TOKEN: token}
                 )
 
         return self.async_show_form(
@@ -115,19 +115,19 @@ class MaveoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def _async_check_sign_in(
+    async def _async_sign_in(
         self, email: str, password: str, region: str
-    ) -> dict[str, str]:
-        """Sign in; return the form errors, empty when it worked."""
+    ) -> tuple[str | None, dict[str, str]]:
+        """Sign in; return the refresh token, or None and the form errors."""
         try:
-            await self.hass.async_add_executor_job(
+            auth = await self.hass.async_add_executor_job(
                 authenticate, email, password, get_config(Region(region))
             )
         except InvalidCredentials:
-            return {"base": "invalid_auth"}
+            return None, {"base": "invalid_auth"}
         except AuthError:
-            return {"base": "cannot_connect"}
+            return None, {"base": "cannot_connect"}
         except Exception:
             _LOGGER.exception("Unexpected error while signing in to Maveo")
-            return {"base": "unknown"}
-        return {}
+            return None, {"base": "unknown"}
+        return auth.refresh_token, {}

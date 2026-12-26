@@ -6,7 +6,6 @@ import logging
 from functools import partial
 
 from homeassistant.components.camera import Camera
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -14,6 +13,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .client import GuestUser, MaveoClient
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
+from .data import MaveoConfigEntry
 from .guest_coordinator import MaveoGuestCoordinator, async_track_guest_entities
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,14 +32,14 @@ def _generate_qr_jpeg(url: str) -> bytes:
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: MaveoConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    edata = hass.data[DOMAIN][entry.entry_id]
+    data = entry.runtime_data
 
-    for device_id, guest_coord in edata["guest_coordinators"].items():
-        device = edata["devices"][device_id]
-        device_coord = edata["coordinators"][device_id]
-        client = edata["client"]
+    for device_id, guest_coord in data.guest_coordinators.items():
+        device = data.devices[device_id]
+        device_coord = data.coordinators[device_id]
+        client = data.session.client
         async_track_guest_entities(
             hass,
             entry,

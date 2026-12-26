@@ -23,6 +23,7 @@ from homeassistant.helpers.service import async_register_admin_service
 
 from .client import RIGHTS_ADMIN, RIGHTS_RESTRICTED, APIError
 from .const import DOMAIN, SERVICE_CREATE_GUEST, SERVICE_REMOVE_GUEST
+from .data import MaveoData
 from .errors import translated
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ _REMOVE_SCHEMA = vol.Schema(
 )
 
 
-def _find_stick(hass: HomeAssistant, device_id: str) -> tuple[dict, str]:
+def _find_stick(hass: HomeAssistant, device_id: str) -> tuple[MaveoData, str]:
     """Return the entry data and Maveo ID of a loaded stick.
 
     `device_id` is a Home Assistant device, as the device picker gives it, or
@@ -54,8 +55,9 @@ def _find_stick(hass: HomeAssistant, device_id: str) -> tuple[dict, str]:
     maveo_ids = {device_id}
     if (device := dr.async_get(hass).async_get(device_id)) is not None:
         maveo_ids = {i for domain, i in device.identifiers if domain == DOMAIN}
-    for data in hass.data.get(DOMAIN, {}).values():
-        for maveo_id in maveo_ids & data["devices"].keys():
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        data: MaveoData = entry.runtime_data
+        for maveo_id in maveo_ids & data.devices.keys():
             return data, maveo_id
     raise translated(ServiceValidationError, "device_not_found", device_id=device_id)
 
@@ -64,11 +66,12 @@ def async_register_services(hass: HomeAssistant) -> None:
     """Register the Maveo services."""
 
     async def _create_guest(call: ServiceCall) -> ServiceResponse:
-        edata, device_id = _find_stick(hass, call.data["device_id"])
+        data, device_id = _find_stick(hass, call.data["device_id"])
         ttl_hours = call.data["ttl_hours"]
         rights = RIGHTS_ADMIN if call.data["admin"] else RIGHTS_RESTRICTED
 
-        client = edata["client"]
+        await data.session.async_ensure_valid_for_action()
+        client = data.session.client
         try:
             guest = await hass.async_add_executor_job(
                 client.add_guest_user, device_id, ttl_hours * 3600, rights
@@ -77,16 +80,13 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise translated(HomeAssistantError, "guest_create_failed", err) from err
 
         # Refresh guest coordinator so new entities appear
-        guest_coord = edata["guest_coordinators"].get(device_id)
-        if guest_coord:
-            await guest_coord.async_request_refresh()
+        await data.guest_coordinators[device_id].async_request_refresh()
 
         # Build share link (GPS + name from device coordinator)
-        device_coord = edata["coordinators"].get(device_id)
-        device_data = (device_coord.data or {}) if device_coord else {}
+        device_data = data.coordinators[device_id].data
         lat = device_data.get("gps_lat") or 0.0
         lng = device_data.get("gps_lng") or 0.0
-        name = device_data.get("device_name") or edata["devices"][device_id].name
+        name = device_data.get("device_name") or data.devices[device_id].name
         link = await hass.async_add_executor_job(
             lambda: client.generate_guest_link(
                 guest, device_id, name,
@@ -112,9 +112,10 @@ def async_register_services(hass: HomeAssistant) -> None:
         }
 
     async def _remove_guest(call: ServiceCall) -> None:
-        edata, device_id = _find_stick(hass, call.data["device_id"])
+        data, device_id = _find_stick(hass, call.data["device_id"])
         user_id = call.data["user_id"]
-        client = edata["client"]
+        await data.session.async_ensure_valid_for_action()
+        client = data.session.client
         try:
             await hass.async_add_executor_job(
                 client.remove_guest_user, device_id, user_id
@@ -122,9 +123,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         except APIError as err:
             raise translated(HomeAssistantError, "guest_remove_failed", err) from err
 
-        guest_coord = edata["guest_coordinators"].get(device_id)
-        if guest_coord:
-            await guest_coord.async_request_refresh()
+        await data.guest_coordinators[device_id].async_request_refresh()
 
         _LOGGER.info("Guest %s removed from device %s", user_id, device_id)
 

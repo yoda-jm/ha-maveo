@@ -48,8 +48,11 @@ Guest entities are created and removed automatically as guest keys are added or 
 
 To change the password or the region later, choose **Reconfigure** from the integration's menu.
 
-A stick added to the account shows up within 10 minutes. After a stick leaves the account,
-you can delete its device from its page.
+A stick added to the account shows up within 10 minutes, and one that leaves it is removed
+within 20 minutes. If it left while Home Assistant was off, delete its device from its page.
+
+Home Assistant stores the password and the sign-in token unencrypted in its configuration
+folder, as it does for other cloud integrations. Keep backups of that folder private.
 
 ---
 

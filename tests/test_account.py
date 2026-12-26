@@ -33,7 +33,7 @@ async def account_polls(hass: HomeAssistant, count: int = 1) -> None:
 
 
 def loaded_sticks(hass: HomeAssistant, entry: ConfigEntry) -> set[str]:
-    return set(hass.data[DOMAIN][entry.entry_id]["devices"])
+    return set(entry.runtime_data.devices)
 
 
 async def test_new_stick_is_added(
@@ -56,7 +56,7 @@ async def test_first_stick_of_an_empty_account_is_added(
     await add_entry_via_flow(hass)
     (entry,) = hass.config_entries.async_entries(DOMAIN)
     # Nothing else renews the credentials of an account without a stick.
-    auth = hass.data[DOMAIN][entry.entry_id]["auth"]
+    auth = entry.runtime_data.session.auth
     auth.expiration = datetime.now(UTC)
 
     cloud.devices.extend(devices)
@@ -88,7 +88,20 @@ async def test_failed_polls_keep_the_sticks(
     assert loaded_sticks(hass, entry) == {DEVICE_ID}
 
 
-async def test_device_can_be_deleted_only_once_its_stick_is_gone(
+async def test_stick_missing_twice_is_removed(
+    hass: HomeAssistant, entry: ConfigEntry, cloud: FakeMaveoApi
+) -> None:
+    registry = dr.async_get(hass)
+    assert len(dr.async_entries_for_config_entry(registry, entry.entry_id)) == 1
+
+    cloud.devices.clear()
+    await account_polls(hass, 2)
+
+    assert loaded_sticks(hass, entry) == set()
+    assert not dr.async_entries_for_config_entry(registry, entry.entry_id)
+
+
+async def test_stick_gone_while_stopped_can_be_deleted(
     hass: HomeAssistant, entry: ConfigEntry, cloud: FakeMaveoApi
 ) -> None:
     device = dr.async_get(hass).async_get_device_by_identifier(
@@ -98,7 +111,5 @@ async def test_device_can_be_deleted_only_once_its_stick_is_gone(
     assert not await async_remove_config_entry_device(hass, entry, device)
 
     cloud.devices.clear()
-    await account_polls(hass, 2)
-
-    assert loaded_sticks(hass, entry) == set()
+    assert await hass.config_entries.async_reload(entry.entry_id)
     assert await async_remove_config_entry_device(hass, entry, device)

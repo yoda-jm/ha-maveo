@@ -2,6 +2,8 @@
 
 DOMAIN = "maveo"
 
+CONF_REFRESH_TOKEN = "refresh_token"
+
 CONF_REGION = "region"
 
 PLATFORMS = [
