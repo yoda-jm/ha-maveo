@@ -25,7 +25,7 @@ from aiohttp import web
 from websockets.asyncio.server import ServerConnection
 from websockets.exceptions import ConnectionClosed
 
-from custom_components.maveo import iot
+from custom_components.maveo.api import iot
 
 AWS_REGION = "eu-central-1"
 EMAIL = "owner@example.com"

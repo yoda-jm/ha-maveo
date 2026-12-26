@@ -13,9 +13,10 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .auth import AuthResult
-from .client import APIError
-from .config import Config
+from .api.auth import AuthResult
+from .api.client import APIError
+from .api.config import Config
+from .api.iot import DOOR_CLOSING, DOOR_OPENING, Command, MaveoIoTClient
 from .const import (
     ACCOUNT_POLL_INTERVAL,
     DEVICE_POLL_INTERVAL,
@@ -25,7 +26,6 @@ from .const import (
 from .data import MaveoConfigEntry
 from .door import MAX_TRAVEL, Direction, Move
 from .errors import translated
-from .iot import DOOR_CLOSING, DOOR_OPENING, Command, MaveoIoTClient
 from .mqtt_link import MqttLink
 
 _LOGGER = logging.getLogger(__name__)

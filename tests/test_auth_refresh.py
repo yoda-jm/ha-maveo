@@ -21,8 +21,8 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.maveo import session as maveo_session
-from custom_components.maveo.auth import AuthError, authenticate
-from custom_components.maveo.auth import refresh as refresh_credentials
+from custom_components.maveo.api.auth import AuthError, authenticate
+from custom_components.maveo.api.auth import refresh as refresh_credentials
 from custom_components.maveo.const import DEVICE_POLL_INTERVAL, DOMAIN
 
 from .conftest import add_entry_via_flow

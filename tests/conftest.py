@@ -22,7 +22,7 @@ from moto.server import ThreadedMotoServer
 from websockets.asyncio.server import serve
 from websockets.typing import Subprotocol
 
-from custom_components.maveo import config as maveo_config
+from custom_components.maveo.api import config as maveo_config
 from custom_components.maveo.const import DOMAIN
 
 from .fakes import (

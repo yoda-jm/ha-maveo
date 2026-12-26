@@ -15,14 +15,14 @@ from homeassistant.core import HomeAssistant
 from hypothesis import given
 from hypothesis import strategies as st
 
-from custom_components.maveo.auth import AuthResult
-from custom_components.maveo.client import (
+from custom_components.maveo.api.auth import AuthResult
+from custom_components.maveo.api.client import (
     APIError,
     GuestUser,
     MaveoClient,
     decode_guest_link,
 )
-from custom_components.maveo.config import get_config
+from custom_components.maveo.api.config import get_config
 
 from .fakes import DEVICE_ID, FakeMaveoApi
 

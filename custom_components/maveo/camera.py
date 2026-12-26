@@ -9,7 +9,7 @@ from homeassistant.components.camera import Camera
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .client import Device, MaveoClient
+from .api.client import Device, MaveoClient
 from .coordinator import MaveoDeviceCoordinator
 from .data import MaveoConfigEntry
 from .entity import MaveoGuestEntity

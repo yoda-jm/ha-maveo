@@ -40,7 +40,10 @@ from maveo import (
     DOOR_POSITION_NAMES,
     RIGHTS_ADMIN,
     RIGHTS_RESTRICTED,
+    APIError,
+    AuthError,
     Command,
+    Device,
     FirebaseError,
     MaveoClient,
     MaveoIoTClient,
@@ -53,8 +56,6 @@ from maveo import (
     get_config,
     get_installation_token,
 )
-from maveo.auth import AuthError
-from maveo.client import APIError, Device
 
 KEYRING_SERVICE = "maveo"
 KEYRING_EMAIL_KEY = "_account"

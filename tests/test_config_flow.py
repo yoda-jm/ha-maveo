@@ -9,8 +9,8 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from custom_components.maveo import config as maveo_config
 from custom_components.maveo import config_flow
+from custom_components.maveo.api import config as maveo_config
 from custom_components.maveo.const import DOMAIN
 
 from .conftest import add_entry_via_flow

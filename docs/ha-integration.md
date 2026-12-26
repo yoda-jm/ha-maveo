@@ -26,17 +26,19 @@ ha-maveo/
 │       ├── entity.py                      ← what every entity shares
 │       ├── session.py                     ← account sign-in and token renewal
 │       ├── quality_scale.yaml             ← Home Assistant's quality rules, one by one
-│       ├── auth.py                        ┐
-│       ├── client.py                      │
-│       ├── config.py                      │  bundled library (same files as maveo/)
-│       └── iot.py                         ┘
-├── maveo/                                 ← kept for CLI (unchanged)
+│       └── api/                           ← everything that talks to Maveo, without Home Assistant
+│           ├── auth.py                    ← sign-in and AWS credentials
+│           ├── client.py                  ← REST calls, guest links
+│           ├── config.py                  ← addresses and keys of each region
+│           └── iot.py                     ← MQTT over WebSocket
+├── maveo/                                 ← for the CLI: loads api/, adds Firebase and MaveoPro
 ├── cli.py
 └── docs/
 ```
 
-The library files are duplicated into `custom_components/maveo/` so that HACS
-installs are self-contained.  The root `maveo/` package remains for the CLI.
+The code that talks to Maveo is in `custom_components/maveo/api/` so that HACS
+installs are self-contained. It never imports Home Assistant: `cli.py` runs the same
+files through the root `maveo/` package, and so needs the whole repository.
 
 ---
 

@@ -1,4 +1,16 @@
-"""Maveo Python library — Home Assistant integration foundation."""
+"""Maveo Python library, used by cli.py.
+
+auth, client, config and iot are the integration's own files, in
+custom_components/maveo/api/. Importing them as custom_components.maveo.api
+would load Home Assistant, so this package also looks for its modules there.
+Only firebase and maveopro, which the integration does not use, are here.
+"""
+
+from pathlib import Path
+
+__path__.append(
+    str(Path(__file__).resolve().parent.parent / "custom_components" / "maveo" / "api")
+)
 
 from .auth import AuthError, AuthResult, authenticate
 from .client import (

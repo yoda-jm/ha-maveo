@@ -11,7 +11,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-from custom_components.maveo.client import GuestUser
+from custom_components.maveo.api.client import GuestUser
 from custom_components.maveo.const import DOMAIN, GUEST_POLL_INTERVAL
 
 from .conftest import add_entry_via_flow

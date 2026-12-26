@@ -55,7 +55,7 @@ Initial WebSocket connections used SigV4 **query-parameter** signing → HTTP 40
 
 ### Fix
 Switch to SigV4 **header-based** signing, service name `iotdata`.
-Implemented in `maveo/iot.py::_sigv4_headers()`.
+Implemented in `custom_components/maveo/api/iot.py::_sigv4_headers()`.
 
 ---
 

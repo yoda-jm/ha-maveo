@@ -18,13 +18,14 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-from custom_components.maveo import auth as maveo_auth
 from custom_components.maveo import camera as maveo_camera
 from custom_components.maveo import coordinator as maveo_coordinator
-from custom_components.maveo import iot, mqtt_link
-from custom_components.maveo.auth import AuthError, InvalidCredentials
+from custom_components.maveo import mqtt_link
+from custom_components.maveo.api import auth as maveo_auth
+from custom_components.maveo.api import iot
+from custom_components.maveo.api.auth import AuthError, InvalidCredentials
+from custom_components.maveo.api.iot import Command, MaveoIoTClient
 from custom_components.maveo.const import DEVICE_POLL_INTERVAL, DOMAIN
-from custom_components.maveo.iot import Command, MaveoIoTClient
 from custom_components.maveo.sensor import MaveoGuestSensor
 
 from .conftest import add_entry_via_flow

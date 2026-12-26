@@ -76,7 +76,7 @@ creds = cognito_identity.get_credentials_for_identity(
 # → AccessKeyId, SecretKey, SessionToken  (expire in ~1 h)
 ```
 
-Implemented in `maveo/auth.py::authenticate()`.
+Implemented in `custom_components/maveo/api/auth.py::authenticate()`.
 
 ---
 
@@ -98,7 +98,7 @@ x-client-id:   <cognito_client_id>
 The `device_id` (e.g. `60031747810096039`) is the central identifier used in
 MQTT topics and all subsequent `/admin` commands.
 
-Implemented in `maveo/client.py::MaveoClient.list_devices()`.
+Implemented in `custom_components/maveo/api/client.py::MaveoClient.list_devices()`.
 
 ---
 
@@ -139,7 +139,7 @@ Implemented in `maveo/client.py::MaveoClient.list_devices()`.
 **Key insight:** the `session` UUID from the `/admin status` REST call is **not**
 used in MQTT topics.  It only shows whether the device is currently online.
 
-Implemented in `maveo/iot.py::MaveoIoTClient`.
+Implemented in `custom_components/maveo/api/iot.py::MaveoIoTClient`.
 
 ### Command format
 

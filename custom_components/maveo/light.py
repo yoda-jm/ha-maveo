@@ -7,11 +7,11 @@ from homeassistant.components.light import ColorMode, LightEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .client import Device
+from .api.client import Device
+from .api.iot import Command
 from .coordinator import MaveoDeviceCoordinator
 from .data import MaveoConfigEntry
 from .entity import MaveoEntity
-from .iot import Command
 
 PARALLEL_UPDATES = 1
 

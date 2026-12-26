@@ -11,11 +11,8 @@ from homeassistant.components.cover import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .client import Device
-from .coordinator import MaveoDeviceCoordinator
-from .data import MaveoConfigEntry
-from .entity import MaveoEntity
-from .iot import (
+from .api.client import Device
+from .api.iot import (
     DOOR_CLOSED,
     DOOR_CLOSING,
     DOOR_INTERMEDIATE_CLOSED,
@@ -25,6 +22,9 @@ from .iot import (
     DOOR_STOPPED,
     Command,
 )
+from .coordinator import MaveoDeviceCoordinator
+from .data import MaveoConfigEntry
+from .entity import MaveoEntity
 
 # Positions between the end stops: stopped mid-travel, or at a learned
 # intermediate position (6 is where the ventilation command goes).

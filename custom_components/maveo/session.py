@@ -15,9 +15,9 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from .auth import AuthError, AuthResult, InvalidCredentials, authenticate, refresh
-from .client import MaveoClient
-from .config import Region, get_config
+from .api.auth import AuthError, AuthResult, InvalidCredentials, authenticate, refresh
+from .api.client import MaveoClient
+from .api.config import Region, get_config
 from .const import CONF_REFRESH_TOKEN
 from .errors import translated
 
