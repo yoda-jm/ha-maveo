@@ -4,11 +4,13 @@ from __future__ import annotations
 from homeassistant.components.device_tracker import SourceType, TrackerEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .client import Device
 from .coordinator import MaveoDeviceCoordinator
 from .data import MaveoConfigEntry
+from .entity import MaveoEntity
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -22,35 +24,27 @@ async def async_setup_entry(
     )
 
 
-class MaveoGarageLocation(CoordinatorEntity[MaveoDeviceCoordinator], TrackerEntity):
+class MaveoGarageLocation(MaveoEntity, TrackerEntity):
     """Device tracker for the garage location."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "location"
     _attr_source_type = SourceType.GPS
 
-    def __init__(self, coordinator: MaveoDeviceCoordinator, device) -> None:
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device_id}_location"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, coordinator.device_id)},
-            "name": device.name,
-            "manufacturer": "Marantec",
-            "model": "Maveo",
-        }
+    def __init__(self, coordinator: MaveoDeviceCoordinator, device: Device) -> None:
+        super().__init__(coordinator, device, "location")
 
     @property
     def available(self) -> bool:
-        data = self.coordinator.data or {}
+        data = self.state_data
         return data.get("gps_lat") is not None and data.get("gps_lng") is not None
 
     @property
     def latitude(self) -> float | None:
-        return (self.coordinator.data or {}).get("gps_lat")
+        return self.state_data.get("gps_lat")
 
     @property
     def longitude(self) -> float | None:
-        return (self.coordinator.data or {}).get("gps_lng")
+        return self.state_data.get("gps_lng")
 
     @property
     def location_accuracy(self) -> int:

@@ -101,15 +101,15 @@ def _show_device_details(
 
     @callback
     def _update() -> None:
-        data = coord.data or {}
-        details = {
-            field: str(data[key])
-            for field, key in (("sw_version", "firmware"), ("serial_number", "serial"))
-            if data.get(key)
-        }
+        data = coord.data
+        firmware, serial = data["firmware"], data["serial"]
         for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
-            if details and (DOMAIN, coord.device_id) in device.identifiers:
-                registry.async_update_device(device.id, **details)
+            if (DOMAIN, coord.device_id) in device.identifiers:
+                registry.async_update_device(
+                    device.id,
+                    sw_version=firmware or device.sw_version,
+                    serial_number=serial or device.serial_number,
+                )
 
     entry.async_on_unload(coord.async_add_listener(_update))
     _update()

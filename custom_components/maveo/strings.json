@@ -52,6 +52,7 @@
       "open_duration": {"name": "Opening time"},
       "close_duration": {"name": "Closing time"},
       "open_count": {"name": "Openings"},
+      "guest": {"name": "Guest {guest}"},
       "stick_type": {
         "name": "Stick type (guessed)",
         "state": {"bluefi": "BlueFi", "connect": "Connect"}
@@ -71,6 +72,9 @@
     },
     "cover": {
       "garage_door": {"name": "Garage door"}
+    },
+    "camera": {
+      "guest_qr": {"name": "Guest QR {guest}"}
     },
     "button": {
       "ventilate": {"name": "Ventilate"}

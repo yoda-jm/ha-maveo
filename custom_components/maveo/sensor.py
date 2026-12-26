@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from abc import abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -14,17 +15,16 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .client import GuestUser
-from .const import DOMAIN
+from .client import Device
 from .coordinator import MaveoDeviceCoordinator
 from .data import MaveoConfigEntry
 from .door import Direction, DoorTracker, Travel
+from .entity import MaveoEntity, MaveoGuestEntity
 from .guest_coordinator import MaveoGuestCoordinator, async_track_guest_entities
 
 # ---------------------------------------------------------------------------
@@ -60,7 +60,7 @@ DEVICE_SENSORS: tuple[MaveoSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        data_key="wifi_ssid",  # special: handled in extra_state_attributes
+        data_key="wifi_rssi",
     ),
     MaveoSensorDescription(
         key="buzzer",
@@ -139,6 +139,38 @@ DEVICE_SENSORS: tuple[MaveoSensorDescription, ...] = (
 )
 
 
+# States of the sensors that read a true or false value, which stay unknown
+# until the stick sent it.
+_STATES: dict[str, dict[bool | None, str]] = {
+    "buzzer": {True: "on", False: "off"},
+    "stick_type": {True: "bluefi", False: "connect"},
+    "ht_sensor": {True: "paired", False: "not_paired"},
+}
+
+# Extra attributes of a sensor, and where they are read.
+_ATTRIBUTES: dict[str, dict[str, str]] = {
+    "rssi": {"ssid": "wifi_ssid", "ip": "wifi_ip", "mac": "wifi_mac"},
+    "ht_sensor": {
+        name: f"ht_{name}"
+        for name in (
+            "temperature",
+            "humidity",
+            "battery",
+            "last_update",
+            "name",
+            "manufacturer",
+            "model",
+            "serial",
+            "firmware_rev",
+            "software_rev",
+            "hardware_rev",
+        )
+    },
+}
+
+PARALLEL_UPDATES = 0
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: MaveoConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
@@ -168,7 +200,7 @@ async def async_setup_entry(
             guest_coord,
             "sensor",
             partial(guest_sensor_unique_id, device_id),
-            partial(MaveoGuestSensor, guest_coord, device_id=device_id, device=device),
+            partial(MaveoGuestSensor, guest_coord, device=device),
             async_add_entities,
         )
 
@@ -177,121 +209,59 @@ async def async_setup_entry(
 # Device sensor entity
 # ---------------------------------------------------------------------------
 
-class MaveoDeviceSensor(CoordinatorEntity[MaveoDeviceCoordinator], SensorEntity):
+class MaveoDeviceSensor(MaveoEntity, SensorEntity):
     """A single device diagnostic sensor."""
 
     entity_description: MaveoSensorDescription
-    _attr_has_entity_name = True
 
     def __init__(
         self,
         coordinator: MaveoDeviceCoordinator,
-        device,
+        device: Device,
         description: MaveoSensorDescription,
     ) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, device, description.key)
         self.entity_description = description
-        self._attr_unique_id = f"{coordinator.device_id}_{description.key}"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, coordinator.device_id)},
-            "name": device.name,
-            "manufacturer": "Marantec",
-            "model": "Maveo",
-        }
 
     @property
     def available(self) -> bool:
-        data = self.coordinator.data or {}
-        if not data.get("online"):
-            return False
-        av_key = self.entity_description.availability_key
-        if av_key is not None:
-            return bool(data.get(av_key))
-        return True
+        key = self.entity_description.availability_key
+        return super().available and (key is None or bool(self.state_data[key]))
 
     @property
     def native_value(self) -> Any:
-        data = self.coordinator.data or {}
-        key = self.entity_description.data_key
-
-        if self.entity_description.key == "rssi":
-            return data.get("wifi_rssi")
-        if self.entity_description.key == "buzzer":
-            val = data.get("buzzer_on")
-            return "on" if val else "off" if val is not None else None
-        if self.entity_description.key == "stick_type":
-            is_bluefi = data.get("is_bluefi")
-            if is_bluefi is None:
-                return None
-            return "bluefi" if is_bluefi else "connect"
-        if self.entity_description.key == "ht_sensor":
-            paired = data.get("ht_sensor_paired")
-            if paired is None:
-                return None
-            return "paired" if paired else "not_paired"
-        return data.get(key)
+        value = self.state_data[self.entity_description.data_key]
+        if (states := _STATES.get(self.entity_description.key)) is not None:
+            return states.get(value)
+        return value
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        data = self.coordinator.data or {}
-        if self.entity_description.key == "rssi":
-            attrs: dict[str, Any] = {}
-            if data.get("wifi_ssid") is not None:
-                attrs["ssid"] = data["wifi_ssid"]
-            if data.get("wifi_ip") is not None:
-                attrs["ip"] = data["wifi_ip"]
-            if data.get("wifi_mac") is not None:
-                attrs["mac"] = data["wifi_mac"]
-            return attrs
-        if self.entity_description.key == "ht_sensor":
-            attrs = {}
-            for src_key, attr_name in (
-                ("ht_temperature",  "temperature"),
-                ("ht_humidity",     "humidity"),
-                ("ht_battery",      "battery"),
-                ("ht_last_update",  "last_update"),
-                ("ht_name",         "name"),
-                ("ht_manufacturer", "manufacturer"),
-                ("ht_model",        "model"),
-                ("ht_serial",       "serial"),
-                ("ht_firmware_rev", "firmware_rev"),
-                ("ht_software_rev", "software_rev"),
-                ("ht_hardware_rev", "hardware_rev"),
-            ):
-                val = data.get(src_key)
-                if val is not None:
-                    attrs[attr_name] = val
-            return attrs
-        return {}
+        return {
+            name: self.state_data[key]
+            for name, key in _ATTRIBUTES.get(self.entity_description.key, {}).items()
+            if self.state_data[key] is not None
+        }
 
 
 # ---------------------------------------------------------------------------
 # Door travel sensors
 # ---------------------------------------------------------------------------
 
-class _DoorTravelSensor(CoordinatorEntity[MaveoDeviceCoordinator], RestoreSensor):
+class _DoorTravelSensor(MaveoEntity, RestoreSensor):
     """A value updated by each door travel and kept across restarts."""
-
-    _attr_has_entity_name = True
 
     def __init__(
         self,
         coordinator: MaveoDeviceCoordinator,
-        device,
+        device: Device,
         key: str,
         direction: Direction,
     ) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, device, key)
         self._direction = direction
         self._tracker = DoorTracker()
         self._attr_translation_key = key
-        self._attr_unique_id = f"{coordinator.device_id}_{key}"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, coordinator.device_id)},
-            "name": device.name,
-            "manufacturer": "Marantec",
-            "model": "Maveo",
-        }
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -300,10 +270,6 @@ class _DoorTravelSensor(CoordinatorEntity[MaveoDeviceCoordinator], RestoreSensor
             self._attr_native_value = last.native_value
         self._track()
 
-    @property
-    def available(self) -> bool:
-        return bool(self.coordinator.data and self.coordinator.data.get("online"))
-
     @callback
     def _handle_coordinator_update(self) -> None:
         self._track()
@@ -311,15 +277,16 @@ class _DoorTravelSensor(CoordinatorEntity[MaveoDeviceCoordinator], RestoreSensor
 
     def _track(self) -> None:
         travel = self._tracker.update(
-            (self.coordinator.data or {}).get("door_position"),
+            self.state_data["door_position"],
             dt_util.utcnow(),
             self.coordinator.last_move,
         )
         if travel is not None and travel.direction is self._direction:
             self._travelled(travel)
 
+    @abstractmethod
     def _travelled(self, travel: Travel) -> None:
-        raise NotImplementedError
+        """Take a travel in this sensor's direction into account."""
 
 
 class MaveoTravelTimeSensor(_DoorTravelSensor):
@@ -339,7 +306,7 @@ class MaveoOpeningsSensor(_DoorTravelSensor):
     """How many times the door has reached its open position."""
 
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
-    _attr_native_value = 0
+    _attr_native_value: int = 0
 
     def _travelled(self, travel: Travel) -> None:
         self._attr_native_value += 1
@@ -353,53 +320,22 @@ def guest_sensor_unique_id(device_id: str, user_id: str) -> str:
     return f"{device_id}_guest_{user_id}"
 
 
-class MaveoGuestSensor(CoordinatorEntity[MaveoGuestCoordinator], SensorEntity):
-    """Sensor entity for a single guest key — shows TTL and metadata."""
+class MaveoGuestSensor(MaveoGuestEntity, SensorEntity):
+    """Time left of a guest key, and who uses it."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "guest"
 
     def __init__(
-        self,
-        coordinator: MaveoGuestCoordinator,
-        user_id: str,
-        device_id: str,
-        device,
+        self, coordinator: MaveoGuestCoordinator, user_id: str, device: Device
     ) -> None:
-        super().__init__(coordinator)
-        self.user_id = user_id
-        self._device_id = device_id
-        self._attr_unique_id = guest_sensor_unique_id(device_id, user_id)
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, device_id)},
-            "name": device.name,
-            "manufacturer": "Marantec",
-            "model": "Maveo",
-        }
-
-    def _get_guest(self) -> GuestUser | None:
-        return next(
-            (g for g in (self.coordinator.data or []) if g.user_id == self.user_id),
-            None,
+        super().__init__(
+            coordinator, device, user_id, guest_sensor_unique_id(device.id, user_id)
         )
-
-    @property
-    def available(self) -> bool:
-        return self._get_guest() is not None
-
-    @property
-    def name(self) -> str:
-        guest = self._get_guest()
-        if guest and guest.nametag1:
-            return f"Guest: {guest.nametag1}"
-        return f"Guest {self.user_id[:8]}"
 
     @property
     def native_value(self) -> str:
         guest = self._get_guest()
-        if guest is None:
-            return "unavailable"
-        expires_at = guest.expires_at
+        expires_at = guest.expires_at if guest else None
         if expires_at is None:
             return "expired"
         remaining = int(expires_at - time.time())
@@ -416,19 +352,16 @@ class MaveoGuestSensor(CoordinatorEntity[MaveoGuestCoordinator], SensorEntity):
         guest = self._get_guest()
         if guest is None:
             return {}
-        attrs: dict[str, Any] = {
+        expires_at = guest.expires_at
+        attrs = {
             "user_id": guest.user_id,
             "rights": "admin" if guest.rights == "1" else "restricted",
             "claimed": guest.is_claimed,
+            "app_name": guest.nametag1 or None,
+            "os": guest.nametag2 or None,
+            "locale": guest.nametag3 or None,
+            "expires_at": datetime.fromtimestamp(int(expires_at), tz=UTC).isoformat()
+            if expires_at is not None
+            else None,
         }
-        if guest.nametag1:
-            attrs["app_name"] = guest.nametag1
-        if guest.nametag2:
-            attrs["os"] = guest.nametag2
-        if guest.nametag3:
-            attrs["locale"] = guest.nametag3
-        if (expires_at := guest.expires_at) is not None:
-            attrs["expires_at"] = datetime.fromtimestamp(
-                int(expires_at), tz=UTC
-            ).isoformat()
-        return attrs
+        return {name: value for name, value in attrs.items() if value is not None}

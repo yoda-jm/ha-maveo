@@ -16,6 +16,20 @@ Control your **Marantec Maveo** garage door stick from Home Assistant.
 
 ---
 
+## Supported devices
+
+- Marantec **Maveo Connect** stick
+- Marantec **Maveo BlueFi** stick, with or without its indoor temperature and humidity sensor
+
+Every stick the account owns is added.
+
+## What it is for
+
+- See from anywhere whether the garage is open, and close it from the dashboard.
+- Close the garage at night, or when everybody has left.
+- Give a visitor a key that expires.
+- Notice a door that gets slower, an early sign of wear.
+
 ## Features
 
 | Entity | Description |
@@ -45,6 +59,12 @@ Guest entities are created and removed automatically as guest keys are added or 
 3. Install **Maveo** and restart Home Assistant
 4. **Settings → Integrations → Add** → search **Maveo**
 5. Enter your Maveo email, password, and region (EU / US)
+
+| Setting | Description |
+|---------|-------------|
+| Email | The email address of the Maveo account |
+| Password | Its password. Accounts with two-step sign-in are not supported |
+| Region | `EU` or `US`: where the account was created |
 
 To change the password or the region later, choose **Reconfigure** from the integration's menu.
 
@@ -191,6 +211,9 @@ Automations and templates that use these need a change:
 - `maveo.create_guest` no longer posts a notification with the link: it returns the link to
   the script that called it. See [the example](#maveocreate_guest).
 
+Guest entities are now called **Guest Pixel** instead of **Guest: Pixel**. Their entity IDs do
+not change.
+
 The WiFi signal, the stick type and the guest QR cameras are disabled on new installations.
 Those you already have stay enabled.
 
@@ -260,8 +283,12 @@ Maveo account, stick or door is needed and nothing moves a real door:
 ```bash
 python3.14 -m venv .venv && source .venv/bin/activate
 pip install -r requirements_test.txt
-pytest
+ruff check .
+mypy custom_components tests
+pytest --cov
 ```
+
+The tests must cover every line and branch of the integration.
 
 The fakes are adapted from the ones Mark Wallsgrove
 ([@markwallsgrove](https://github.com/markwallsgrove)) wrote in

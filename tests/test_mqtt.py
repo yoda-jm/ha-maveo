@@ -22,7 +22,7 @@ json_values = st.recursive(
     max_leaves=10,
 )
 topics = st.text(
-    alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="\x00"),
+    alphabet=st.characters(exclude_categories=["Cs"], exclude_characters="\x00"),
     min_size=1,
     max_size=64,
 )

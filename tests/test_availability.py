@@ -6,6 +6,7 @@ offline only after _MISSED_POLLS_BEFORE_OFFLINE polls in a row (#14).
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
 import pytest
@@ -39,6 +40,9 @@ def state(hass: HomeAssistant, entity_id: str) -> str:
     return current.state
 
 
+type Fault = Callable[[FakeStick], Awaitable[None]]
+
+
 async def _unreachable(stick: FakeStick) -> None:
     stick.reachable = False
     await stick.disconnect()
@@ -56,7 +60,7 @@ async def _silent(stick: FakeStick) -> None:
 
 @pytest.mark.parametrize("fault", [_unreachable, _refused, _silent])
 async def test_missed_polls_keep_last_state_then_go_offline(
-    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick, fault
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick, fault: Fault
 ) -> None:
     assert state(hass, COVER) == "closed"
 
@@ -134,9 +138,9 @@ async def test_unpaired_indoor_sensor_drops_its_readings(
 
     assert state(hass, "sensor.garage_indoor_sensor") == "not_paired"
     assert state(hass, "sensor.garage_indoor_temperature") == "unavailable"
-    assert "temperature" not in hass.states.get(
-        "sensor.garage_indoor_sensor"
-    ).attributes
+    sensor = hass.states.get("sensor.garage_indoor_sensor")
+    assert sensor is not None
+    assert "temperature" not in sensor.attributes
 
 
 @pytest.mark.parametrize("fault", [_unreachable, _silent])
@@ -145,7 +149,7 @@ async def test_outage_is_logged_once_each_way(
     entry: ConfigEntry,
     stick: FakeStick,
     caplog: pytest.LogCaptureFixture,
-    fault,
+    fault: Fault,
 ) -> None:
     """Adapted from Mark Wallsgrove's fork, which logs changes only."""
     status = stick.replies["AtoS_s"]

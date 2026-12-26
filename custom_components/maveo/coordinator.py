@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -15,6 +15,7 @@ from homeassistant.util import dt as dt_util
 
 from .auth import AuthResult
 from .client import APIError
+from .config import Config
 from .const import (
     ACCOUNT_POLL_INTERVAL,
     DEVICE_POLL_INTERVAL,
@@ -239,7 +240,7 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
     async def _fetch_mqtt_state(
-        self, auth: AuthResult, config, door_only: bool
+        self, auth: AuthResult, config: Config, door_only: bool
     ) -> dict[str, Any]:
         async with self.link.lock:
             iot, new = await self.link.acquire(auth, config)
@@ -297,14 +298,14 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Command helper
     # ------------------------------------------------------------------
 
-    async def async_send_command(self, command: dict) -> None:
+    async def async_send_command(self, command: Mapping[str, Any]) -> None:
         """Send an IoT command then schedule a coordinator refresh."""
         await self._session.async_ensure_valid_for_action()
         async with self.link.lock:
-            iot, new = await self.link.acquire(
-                self._session.auth, self._session.config
-            )
             try:
+                iot, new = await self.link.acquire(
+                    self._session.auth, self._session.config
+                )
                 if new:
                     # The stick may not hear a new connection for about 20 s
                     # (#15): wait until it answers before sending.
@@ -339,7 +340,7 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if value in _MOVES:
             direction, moving = _MOVES[value]
             # A second press while the door moves must not restart the clock.
-            if (self.data or {}).get("door_position") != moving:
+            if self.data["door_position"] != moving:
                 self.last_move = Move(direction, now)
         if value != Command.GARAGE_STOP["AtoS_g"]:
             self._door_poll_until = now + _MOVE_START_WINDOW
@@ -464,7 +465,7 @@ def _raise_if_closed(iot: MaveoIoTClient) -> None:
 
 async def _request(
     iot: MaveoIoTClient,
-    command: dict,
+    command: dict[str, Any],
     reply_key: str,
     updates: dict[str, Any],
     match: Callable[[dict[str, Any]], bool] | None = None,
@@ -523,16 +524,19 @@ def _store_reply(d: dict[str, Any], updates: dict[str, Any]) -> None:
         updates["ime_open"] = bool(d.get("open"))
         updates["ime_close"] = bool(d.get("close"))
     if d.get("StoA_weather") == 0:
-        if (temp := d.get("temperature")) is not None:
-            updates["weather_temperature"] = temp / 100.0
-        if (hum := d.get("humidity")) is not None:
-            updates["weather_humidity"] = hum / 100.0
+        updates["weather_temperature"] = _hundredths(d.get("temperature"))
+        updates["weather_humidity"] = _hundredths(d.get("humidity"))
+
+
+def _hundredths(value: object) -> float | None:
+    """A reading sent in hundredths; None when the stick sent no number."""
+    return value / 100.0 if isinstance(value, int | float) else None
 
 
 def _store_ht_sensor(d: dict[str, Any], updates: dict[str, Any]) -> None:
     """Store the indoor sensor readings and metadata of a SENSOR_FULL reply."""
-    updates["ht_temperature"] = d["temperature_val"] / 100.0
-    updates["ht_humidity"] = d["humidity_val"] / 100.0
+    updates["ht_temperature"] = _hundredths(d.get("temperature_val"))
+    updates["ht_humidity"] = _hundredths(d.get("humidity_val"))
     updates["ht_battery"] = d.get("battery_val")
     updates["ht_last_update"] = d.get("last_update")
     updates["ht_name"] = d.get("name") or None
