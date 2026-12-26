@@ -11,11 +11,18 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .auth import AuthResult, InvalidCredentials, authenticate, refresh
 from .client import APIError, MaveoClient
-from .const import ACCOUNT_POLL_INTERVAL, DEVICE_POLL_INTERVAL, DOMAIN
-from .iot import Command, MaveoIoTClient
+from .const import (
+    ACCOUNT_POLL_INTERVAL,
+    DEVICE_POLL_INTERVAL,
+    DOMAIN,
+    DOOR_POLL_INTERVAL,
+)
+from .door import MAX_TRAVEL, Direction, Move
+from .iot import DOOR_CLOSING, DOOR_OPENING, Command, MaveoIoTClient
 from .mqtt_link import MqttLink
 
 _LOGGER = logging.getLogger(__name__)
@@ -54,6 +61,18 @@ _DRAIN_TIMEOUT = 0.05
 # Polls in a row without a door status before the device shows offline.
 # Until then the last known values are kept (#14).
 _MISSED_POLLS_BEFORE_OFFLINE = 3
+
+# Time left to the stick to act on a command before reading its state.
+_AFTER_COMMAND_DELAY = 2.0
+
+_POLL = timedelta(seconds=DEVICE_POLL_INTERVAL)
+_DOOR_POLL = timedelta(seconds=DOOR_POLL_INTERVAL)
+# How long to look for the door to start moving after a command.
+_MOVE_START_WINDOW = timedelta(seconds=20)
+_MOVES = {
+    Command.GARAGE_OPEN["AtoS_g"]: (Direction.OPEN, DOOR_OPENING),
+    Command.GARAGE_CLOSE["AtoS_g"]: (Direction.CLOSE, DOOR_CLOSING),
+}
 
 # Readings of the indoor sensor, dropped when the sensor is no longer paired.
 _HT_READINGS = (
@@ -169,7 +188,7 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
             hass,
             _LOGGER,
             name=f"Maveo device {device_id}",
-            update_interval=timedelta(seconds=DEVICE_POLL_INTERVAL),
+            update_interval=_POLL,
         )
         self._entry = entry
         self.device_id = device_id
@@ -177,6 +196,11 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
         self.last_mqtt_error: str | None = None
         # Polls in a row that got no door status.
         self.missed_polls = 0
+        # The last open or close command, to time the door.
+        self.last_move: Move | None = None
+        # Until when only the door position is polled, every _DOOR_POLL.
+        self._door_poll_until: datetime | None = None
+        self._door_moving = False
         # The MQTT connection, kept open between polls and shared with commands.
         self.link = MqttLink(device_id)
 
@@ -193,6 +217,7 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
             raise UpdateFailed(f"Auth refresh failed: {err}") from err
 
         edata = self._edata()
+        door_only = self.data is not None and self.update_interval == _DOOR_POLL
 
         # The cloud "status" endpoint reports the last AWS IoT lifecycle event
         # (e.g. SERVER_INITIATED_DISCONNECT) and can claim the device is
@@ -200,7 +225,9 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
         # we probe the device directly and treat a real MQTT response as online.
         fresh: dict[str, Any] = {}
         try:
-            fresh = await self._fetch_mqtt_state(edata["auth"], edata["config"])
+            fresh = await self._fetch_mqtt_state(
+                edata["auth"], edata["config"], door_only
+            )
         except Exception as err:  # noqa: BLE001 - device shows offline, poll continues
             _LOGGER.warning(
                 "MQTT state fetch failed for %s: %s", self.device_id, err
@@ -209,7 +236,26 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
         else:
             self.last_mqtt_error = None
 
+        self._set_poll_interval(fresh.get("door_position"))
+        if door_only and fresh.get("door_position") is None:
+            # Back to the normal polls, which count the missed ones.
+            return self.data
         return self._merge(fresh)
+
+    def _set_poll_interval(self, position: int | None) -> None:
+        """Poll the door quickly while it moves, or is about to."""
+        now = dt_util.utcnow()
+        moving = position in (DOOR_OPENING, DOOR_CLOSING)
+        if position is None:
+            self._door_poll_until = None
+        elif moving and not self._door_moving:
+            # Bounded, in case the stick keeps reporting a door in motion.
+            self._door_poll_until = now + MAX_TRAVEL
+        elif self._door_moving and not moving:
+            self._door_poll_until = None
+        self._door_moving = moving
+        quick = self._door_poll_until is not None and now < self._door_poll_until
+        self.update_interval = _DOOR_POLL if quick else _POLL
 
     def _merge(self, fresh: dict[str, Any]) -> dict[str, Any]:
         """Lay this poll's values over the last known ones.
@@ -245,22 +291,28 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
                 )
         return result
 
-    async def _fetch_mqtt_state(self, auth: AuthResult, config) -> dict[str, Any]:
+    async def _fetch_mqtt_state(
+        self, auth: AuthResult, config, door_only: bool
+    ) -> dict[str, Any]:
         async with self.link.lock:
             iot, new = await self.link.acquire(auth, config)
             try:
-                return await self._poll(iot, new)
+                return await self._poll(iot, new, door_only)
             except Exception:
                 await self.link.drop()
                 raise
 
-    async def _poll(self, iot: MaveoIoTClient, new: bool) -> dict[str, Any]:
+    async def _poll(
+        self, iot: MaveoIoTClient, new: bool, door_only: bool
+    ) -> dict[str, Any]:
         updates: dict[str, Any] = {}
         await _drain(iot, updates)
         await _read_status(iot, updates, patient=new)
         if "is_bluefi" not in updates:
             # No door status: the stick is not answering. Don't wait
             # 3 s more for each read; the last known values are kept.
+            return updates
+        if door_only:
             return updates
 
         for cmd, reply_key in _READ_COMMANDS:
@@ -323,8 +375,28 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
                     f"Command to Maveo stick {self.device_id} failed: {err}"
                 ) from err
 
-        await asyncio.sleep(2)
-        await self.async_request_refresh()
+        if "AtoS_g" not in command:
+            await asyncio.sleep(_AFTER_COMMAND_DELAY)
+            self.update_interval = _POLL  # read everything, not only the door
+            await self.async_request_refresh()
+            return
+
+        self._door_command_sent(command["AtoS_g"])
+        await asyncio.sleep(_AFTER_COMMAND_DELAY)
+        # Not async_request_refresh: it can wait 10 s after a recent command.
+        await self.async_refresh()
+
+    def _door_command_sent(self, value: int) -> None:
+        now = dt_util.utcnow()
+        if value in _MOVES:
+            direction, moving = _MOVES[value]
+            # A second press while the door moves must not restart the clock.
+            if (self.data or {}).get("door_position") != moving:
+                self.last_move = Move(direction, now)
+        if value != Command.GARAGE_STOP["AtoS_g"]:
+            self._door_poll_until = now + _MOVE_START_WINDOW
+            self._door_moving = False
+            self.update_interval = _DOOR_POLL
 
     async def async_shutdown(self) -> None:
         """Close the MQTT connection when the entry unloads."""

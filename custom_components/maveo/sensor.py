@@ -8,20 +8,23 @@ from functools import partial
 from typing import Any
 
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .client import GuestUser
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
+from .door import Direction, DoorTracker, Travel
 from .guest_coordinator import MaveoGuestCoordinator, async_track_guest_entities
 
 # ---------------------------------------------------------------------------
@@ -143,6 +146,13 @@ async def async_setup_entry(
         device = edata["devices"][device_id]
         for desc in DEVICE_SENSORS:
             entities.append(MaveoDeviceSensor(coord, device, desc))
+        entities.extend(
+            [
+                MaveoTravelTimeSensor(coord, device, "open_duration", Direction.OPEN),
+                MaveoTravelTimeSensor(coord, device, "close_duration", Direction.CLOSE),
+                MaveoOpeningsSensor(coord, device, "open_count", Direction.OPEN),
+            ]
+        )
     async_add_entities(entities)
 
     # Dynamic guest sensors — one per guest, created as they appear
@@ -249,6 +259,87 @@ class MaveoDeviceSensor(CoordinatorEntity[MaveoDeviceCoordinator], SensorEntity)
                     attrs[attr_name] = val
             return attrs
         return {}
+
+
+# ---------------------------------------------------------------------------
+# Door travel sensors
+# ---------------------------------------------------------------------------
+
+class _DoorTravelSensor(CoordinatorEntity[MaveoDeviceCoordinator], RestoreSensor):
+    """A value updated by each door travel and kept across restarts."""
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: MaveoDeviceCoordinator,
+        device,
+        key: str,
+        direction: Direction,
+    ) -> None:
+        super().__init__(coordinator)
+        self._direction = direction
+        self._tracker = DoorTracker()
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{coordinator.device_id}_{key}"
+        self._attr_device_info = {
+            "identifiers": {(DOMAIN, coordinator.device_id)},
+            "name": device.name,
+            "manufacturer": "Marantec",
+            "model": "Maveo",
+        }
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_sensor_data()
+        if last is not None and last.native_value is not None:
+            self._attr_native_value = last.native_value
+        self._track()
+
+    @property
+    def available(self) -> bool:
+        return bool(self.coordinator.data and self.coordinator.data.get("online"))
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._track()
+        super()._handle_coordinator_update()
+
+    def _track(self) -> None:
+        travel = self._tracker.update(
+            (self.coordinator.data or {}).get("door_position"),
+            dt_util.utcnow(),
+            self.coordinator.last_move,
+        )
+        if travel is not None and travel.direction is self._direction:
+            self._travelled(travel)
+
+    def _travelled(self, travel: Travel) -> None:
+        raise NotImplementedError
+
+
+class MaveoTravelTimeSensor(_DoorTravelSensor):
+    """How long the last full opening or closing from Home Assistant took."""
+
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "s"
+    _attr_suggested_display_precision = 0
+
+    def _travelled(self, travel: Travel) -> None:
+        if travel.seconds is not None:
+            self._attr_native_value = travel.seconds
+
+
+class MaveoOpeningsSensor(_DoorTravelSensor):
+    """How many times the door has reached its open position."""
+
+    _attr_icon = "mdi:counter"
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_value = 0
+
+    def _travelled(self, travel: Travel) -> None:
+        self._attr_native_value += 1
 
 
 # ---------------------------------------------------------------------------

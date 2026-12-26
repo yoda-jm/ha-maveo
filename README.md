@@ -28,6 +28,8 @@ Control your **Marantec Maveo** garage door stick from Home Assistant.
 | **Sensor** — Time-to-close | Auto-close timer in minutes |
 | **Sensor** — WiFi signal | RSSI in dBm + SSID attribute |
 | **Sensor** — Buzzer | Buzzer state |
+| **Sensor** — Opening time / Closing time | Seconds the last full travel started from Home Assistant took, to about 2 s; its history shows a door that slows down |
+| **Sensor** — Openings | How many times the door has opened since the sensor was added |
 | **Device tracker** — Location | GPS coordinates shown on the HA map |
 | **Sensor** — Guest key ×N | One per guest: TTL countdown, rights, claimed status, app name |
 | **Camera** — Guest QR ×N | Scannable QR code per guest — point the Maveo app at it on mobile. Disabled by default |
@@ -125,6 +127,7 @@ Revokes a guest key immediately. Only administrators can call it.
 | Device state (door, light, WiFi…) | 30 s — MQTT burst-poll |
 | Guest key list | 60 s — REST |
 | Sticks on the account | 10 min — REST |
+| Door position while the door moves | 2 s |
 | After any user command | Immediate refresh (2 s delay) |
 
 ---
@@ -199,7 +202,8 @@ The fakes are adapted from the ones Mark Wallsgrove
 Keeping guest keys to administrators, and keeping them out of notifications and logs, comes
 from [Mark Wallsgrove](https://github.com/markwallsgrove)'s
 [fork](https://github.com/markwallsgrove/ha-maveo/pull/1). So do Reconfigure and the detection
-of added and removed sticks ([PR 2](https://github.com/markwallsgrove/ha-maveo/pull/2)).
+of added and removed sticks ([PR 2](https://github.com/markwallsgrove/ha-maveo/pull/2)), and
+the opening and closing times ([PR 3](https://github.com/markwallsgrove/ha-maveo/pull/3)).
 
 ---
 
