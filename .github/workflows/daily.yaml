@@ -1,0 +1,25 @@
+name: Daily checks
+
+# HACS, hassfest and CodeQL get new rules without notice: this finds out within
+# a day, even when nothing is pushed. GitHub disables this workflow after 60
+# days without repository activity; the ones it calls keep running on pushes.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hacs:
+    uses: ./.github/workflows/hacs.yaml
+
+  hassfest:
+    uses: ./.github/workflows/hassfest.yaml
+
+  codeql:
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yaml

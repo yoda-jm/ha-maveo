@@ -53,3 +53,9 @@ async def test_diagnostic_details_are_disabled_by_default(
         if e.disabled_by is not None
     }
     assert disabled == {"rssi", "stick_type"}
+
+
+def test_every_form_field_is_explained() -> None:
+    steps = json.loads((INTEGRATION / "strings.json").read_text())["config"]["step"]
+    for name, step in steps.items():
+        assert step["data"].keys() == step["data_description"].keys(), name

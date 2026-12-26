@@ -10,6 +10,8 @@
           "region": "Region"
         },
         "data_description": {
+          "email": "The email address of your Maveo account.",
+          "password": "Stored, so that Home Assistant can sign in again when the Maveo session expires.",
           "region": "EU for Europe, US for North America"
         }
       },
@@ -18,6 +20,9 @@
         "description": "The Maveo cloud no longer accepts the password of {email}. Enter its current password.",
         "data": {
           "password": "Password"
+        },
+        "data_description": {
+          "password": "The current password of this Maveo account."
         }
       },
       "reconfigure": {
@@ -28,6 +33,7 @@
           "region": "Region"
         },
         "data_description": {
+          "password": "The current password of this Maveo account.",
           "region": "EU for Europe, US for North America"
         }
       }
