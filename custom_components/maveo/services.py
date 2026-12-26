@@ -130,7 +130,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         SERVICE_CREATE_GUEST,
         _create_guest,
         schema=_CREATE_SCHEMA,
-        # Optional: a script that only needs the key and its QR code still works.
+        # Optional: a script that does not need the link still works.
         supports_response=SupportsResponse.OPTIONAL,
     )
     async_register_admin_service(

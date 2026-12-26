@@ -65,7 +65,8 @@ for a guest deleted while Home Assistant was stopped). A failed guest fetch
 removes nothing.  The sensor shows TTL countdown with attributes:
 rights, claimed status, app name (nametag1), OS, locale.  The camera entity
 renders the encrypted deep link as a scannable QR code — point the Maveo app
-at it on mobile to import the key.
+at it on mobile to import the key.  It is disabled by default, because every
+Home Assistant user can view a camera.
 
 ---
 

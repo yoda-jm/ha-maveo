@@ -48,7 +48,7 @@ async def test_create_guest_returns_the_link_to_the_caller_only(
     assert not hass.data.get("persistent_notification")
 
     # The new guest shows up without waiting for the next poll.
-    assert hass.states.async_all("camera")
+    assert any(guest["userid"][:8] in s.name for s in hass.states.async_all("sensor"))
 
 
 async def test_create_guest_works_without_asking_for_the_response(

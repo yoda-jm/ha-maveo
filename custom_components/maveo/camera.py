@@ -67,6 +67,9 @@ class MaveoGuestQRCamera(CoordinatorEntity[MaveoGuestCoordinator], Camera):
 
     _attr_has_entity_name = True
     _attr_icon = "mdi:qrcode"
+    # The QR code is the key, and every user can view a camera: an administrator
+    # enables it to show a key.
+    _attr_entity_registry_enabled_default = False
     _attr_frame_interval = 60  # only regenerate every 60 s at most
 
     def __init__(

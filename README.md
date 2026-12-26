@@ -30,7 +30,7 @@ Control your **Marantec Maveo** garage door stick from Home Assistant.
 | **Sensor** — Buzzer | Buzzer state |
 | **Device tracker** — Location | GPS coordinates shown on the HA map |
 | **Sensor** — Guest key ×N | One per guest: TTL countdown, rights, claimed status, app name |
-| **Camera** — Guest QR ×N | Scannable QR code per guest — point the Maveo app at it on mobile |
+| **Camera** — Guest QR ×N | Scannable QR code per guest — point the Maveo app at it on mobile. Disabled by default |
 
 Guest entities are created and removed automatically as guest keys are added or revoked.
 
@@ -74,11 +74,11 @@ numbers.
 ### `maveo.create_guest`
 
 Creates a time-limited guest key for a device. Only administrators can call it
-(automations can too). It returns `user_id`, `link` (the share link) and `expires_at`;
-the guest QR camera entity updates automatically.
+(automations can too). It returns `user_id`, `link` (the share link) and `expires_at`.
 
-The link and the QR code open the garage: share them only with the guest. Every Home
-Assistant user can see the QR camera.
+Each key also has a QR camera, disabled by default: the QR code opens the garage, and
+every Home Assistant user can view an enabled camera. To show it, enable the entity from
+the device page. Cameras created before this change stay enabled.
 
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
