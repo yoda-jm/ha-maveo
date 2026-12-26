@@ -1,28 +1,40 @@
-"""AWS Cognito authentication for Maveo."""
+"""AWS Cognito authentication for Maveo.
 
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Literal
+Calls the JSON APIs of the Cognito user pool and identity pool directly: none
+of the calls needs a signed request. Adapted from the client Mark Wallsgrove
+(@markwallsgrove) wrote in https://github.com/markwallsgrove/ha-maveo.
+"""
 
-import boto3
-from botocore.exceptions import BotoCoreError, ClientError
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+import aiohttp
 
 from .config import Config
 
-# Cognito error codes meaning the password or refresh token was not accepted.
-_REJECTED_CODES = frozenset({"NotAuthorizedException", "UserNotFoundException"})
+_TIMEOUT = aiohttp.ClientTimeout(total=15)
+
+# Cognito error codes that only the user can fix, by signing in again.
+_REJECTED_CODES = frozenset({
+    "NotAuthorizedException",
+    "PasswordResetRequiredException",
+    "UserNotConfirmedException",
+    "UserNotFoundException",
+})
 
 
 @dataclass
 class AuthResult:
-    """All credentials returned after a successful login."""
-    access_token: str
-    id_token: str
-    refresh_token: str
+    """What a sign-in returns. The secrets stay out of repr(), so out of logs."""
+    id_token: str = field(repr=False)
+    refresh_token: str = field(repr=False)
     identity_id: str       # Used as "owner" in API calls
     access_key_id: str     # AWS credentials for IoT SigV4
-    secret_key: str
-    session_token: str
+    secret_key: str = field(repr=False)
+    session_token: str = field(repr=False)
     expiration: datetime
 
 
@@ -34,19 +46,26 @@ class InvalidCredentials(AuthError):
     """Cognito rejected the password or the refresh token."""
 
 
-def authenticate(username: str, password: str, config: Config) -> AuthResult:
+async def authenticate(
+    session: aiohttp.ClientSession, username: str, password: str, config: Config
+) -> AuthResult:
     """
     Full Maveo authentication flow:
     1. Cognito USER_PASSWORD_AUTH -> tokens
     2. Cognito Identity Pool -> identity_id + AWS credentials
     """
-    tokens = _initiate_auth(
-        config, "USER_PASSWORD_AUTH", {"USERNAME": username, "PASSWORD": password}
+    tokens = await _initiate_auth(
+        session,
+        config,
+        "USER_PASSWORD_AUTH",
+        {"USERNAME": username, "PASSWORD": password},
     )
-    return _federate(tokens, tokens.get("RefreshToken", ""), config)
+    return await _federate(session, tokens, tokens.get("RefreshToken", ""), config)
 
 
-def refresh(refresh_token: str, config: Config) -> AuthResult:
+async def refresh(
+    session: aiohttp.ClientSession, refresh_token: str, config: Config
+) -> AuthResult:
     """
     Renew the credentials without the password:
     1. Cognito REFRESH_TOKEN_AUTH -> new ID and access tokens
@@ -55,82 +74,111 @@ def refresh(refresh_token: str, config: Config) -> AuthResult:
     Raises InvalidCredentials when the refresh token has expired or was
     revoked; sign in again with authenticate() then.
     """
-    tokens = _initiate_auth(
-        config, "REFRESH_TOKEN_AUTH", {"REFRESH_TOKEN": refresh_token}
+    tokens = await _initiate_auth(
+        session, config, "REFRESH_TOKEN_AUTH", {"REFRESH_TOKEN": refresh_token}
     )
     # Cognito does not rotate the refresh token unless rotation is enabled.
-    return _federate(tokens, tokens.get("RefreshToken") or refresh_token, config)
+    new_token = tokens.get("RefreshToken") or refresh_token
+    return await _federate(session, tokens, new_token, config)
 
 
-def _initiate_auth(
+async def _initiate_auth(
+    session: aiohttp.ClientSession,
     config: Config,
-    flow: Literal["USER_PASSWORD_AUTH", "REFRESH_TOKEN_AUTH"],
-    parameters: dict[str, str],
+    flow: str,
+    parameters: Mapping[str, str],
 ) -> dict[str, Any]:
-    cognito_idp = boto3.client(
+    response = await _call(
+        session,
+        config,
         "cognito-idp",
-        region_name=config.aws_region,
-        endpoint_url=config.cognito_endpoint_url,
+        "AWSCognitoIdentityProviderService.InitiateAuth",
+        {"ClientId": config.client_id, "AuthFlow": flow, "AuthParameters": parameters},
     )
-
-    try:
-        response = cognito_idp.initiate_auth(
-            ClientId=config.client_id,
-            AuthFlow=flow,
-            AuthParameters=parameters,
-        )
-    except ClientError as e:
-        error = e.response["Error"]
-        cls = InvalidCredentials if error["Code"] in _REJECTED_CODES else AuthError
-        raise cls(f"Login failed: {error['Message']}") from e
-    except BotoCoreError as e:  # Cognito was not reached
-        raise AuthError(f"Login failed: {e}") from e
-
     if "AuthenticationResult" not in response:
         raise AuthError(f"Unexpected challenge: {response.get('ChallengeName')}")
+    result: dict[str, Any] = response["AuthenticationResult"]
+    return result
 
-    return dict(response["AuthenticationResult"])
 
-
-def _federate(tokens: dict[str, Any], refresh_token: str, config: Config) -> AuthResult:
+async def _federate(
+    session: aiohttp.ClientSession,
+    tokens: Mapping[str, Any],
+    refresh_token: str,
+    config: Config,
+) -> AuthResult:
     """Exchange the ID token for federated AWS credentials."""
     id_token = tokens["IdToken"]
-    cognito_identity = boto3.client(
+    provider = f"cognito-idp.{config.aws_region}.amazonaws.com/{config.user_pool_id}"
+    logins = {provider: id_token}
+
+    identity = await _call(
+        session,
+        config,
         "cognito-identity",
-        region_name=config.aws_region,
-        endpoint_url=config.cognito_endpoint_url,
+        "AWSCognitoIdentityService.GetId",
+        {"IdentityPoolId": config.identity_pool_id, "Logins": logins},
     )
-    user_pool_provider = (
-        f"cognito-idp.{config.aws_region}.amazonaws.com/{config.user_pool_id}"
+    identity_id = identity["IdentityId"]
+    response = await _call(
+        session,
+        config,
+        "cognito-identity",
+        "AWSCognitoIdentityService.GetCredentialsForIdentity",
+        {"IdentityId": identity_id, "Logins": logins},
     )
-    logins = {user_pool_provider: id_token}
-
-    try:
-        identity_resp = cognito_identity.get_id(
-            IdentityPoolId=config.identity_pool_id,
-            Logins=logins,
-        )
-        identity_id = identity_resp["IdentityId"]
-
-        creds_resp = cognito_identity.get_credentials_for_identity(
-            IdentityId=identity_id,
-            Logins=logins,
-        )
-    except ClientError as e:
-        raise AuthError(
-            f"Failed to get AWS credentials: {e.response['Error']['Message']}"
-        ) from e
-    except BotoCoreError as e:
-        raise AuthError(f"Failed to get AWS credentials: {e}") from e
-
-    creds = creds_resp["Credentials"]
+    creds = response["Credentials"]
     return AuthResult(
-        access_token=tokens["AccessToken"],
         id_token=id_token,
         refresh_token=refresh_token,
         identity_id=identity_id,
         access_key_id=creds["AccessKeyId"],
         secret_key=creds["SecretKey"],
         session_token=creds["SessionToken"],
-        expiration=creds["Expiration"],
+        expiration=datetime.fromtimestamp(creds["Expiration"], UTC),
     )
+
+
+async def _call(
+    session: aiohttp.ClientSession,
+    config: Config,
+    service: str,
+    target: str,
+    body: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Call an AWS JSON 1.1 API. The errors never quote the request or reply."""
+    action = target.rpartition(".")[2]
+    url = (
+        config.cognito_endpoint_url
+        or f"https://{service}.{config.aws_region}.amazonaws.com"
+    )
+    try:
+        async with session.post(
+            f"{url}/",
+            data=json.dumps(body),
+            headers={
+                "Content-Type": "application/x-amz-json-1.1",
+                "X-Amz-Target": target,
+            },
+            timeout=_TIMEOUT,
+        ) as resp:
+            status = resp.status
+            content = await resp.read()
+    except (aiohttp.ClientError, TimeoutError) as e:
+        raise AuthError(f"{action} failed: {str(e) or type(e).__name__}") from e
+
+    try:
+        reply = json.loads(content)
+    except ValueError:
+        reply = None
+    if not isinstance(reply, dict):
+        raise AuthError(f"{action} failed: unexpected reply (HTTP {status})")
+
+    if status != 200:
+        code = str(reply.get("__type", "")).rpartition("#")[2]
+        message = reply.get("message") or reply.get("Message") or f"HTTP {status}"
+        # Only the user pool judges the password and the refresh token.
+        rejected = service == "cognito-idp" and code in _REJECTED_CODES
+        cls = InvalidCredentials if rejected else AuthError
+        raise cls(f"{action} failed: {message}")
+    return reply

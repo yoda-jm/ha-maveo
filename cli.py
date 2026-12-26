@@ -34,6 +34,8 @@ import os
 import sys
 from datetime import UTC
 
+import aiohttp
+
 from maveo import (
     DOOR_POSITION_NAMES,
     RIGHTS_ADMIN,
@@ -132,23 +134,23 @@ def cmd_logout():
     print("Credentials removed from keychain.")
 
 
-def _login(config):
+async def _login(session, config):
     email, password = get_credentials()
     print(f"Authenticating as {email}...")
-    auth = authenticate(email, password, config)
+    auth = await authenticate(session, email, password, config)
     return auth
 
 
-def cmd_login(config):
-    auth = _login(config)
+async def cmd_login(session, config):
+    auth = await _login(session, config)
     print(f"  identity_id : {auth.identity_id}")
     print(f"  expires     : {auth.expiration}")
 
 
-def cmd_devices(config):
-    auth = _login(config)
-    client = MaveoClient(auth, config)
-    devices = client.list_devices()
+async def cmd_devices(session, config):
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
+    devices = await client.list_devices()
     if not devices:
         print("No devices found.")
         return
@@ -157,19 +159,19 @@ def cmd_devices(config):
         print(f"  [{d.id}]  {d.name}  (type={d.device_type})")
 
 
-def cmd_status(config, device_id: str):
-    auth = _login(config)
-    client = MaveoClient(auth, config)
-    s = client.get_device_status(device_id)
+async def cmd_status(session, config, device_id: str):
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
+    s = await client.get_device_status(device_id)
     print(f"Device  : {s.device}")
     print(f"Mobile  : {s.mobile}")
     print(f"Session : {s.session}")
 
 
-def cmd_guests(config, device_id: str):
-    auth = _login(config)
-    client = MaveoClient(auth, config)
-    users = client.list_guest_users(device_id)
+async def cmd_guests(session, config, device_id: str):
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
+    users = await client.list_guest_users(device_id)
     if not users:
         print("No guest users.")
         return
@@ -182,11 +184,11 @@ def cmd_guests(config, device_id: str):
               + (f"  ({tags})" if tags else ""))
 
 
-def cmd_add_guest(config, device_id: str, ttl: int, admin: bool):
-    auth = _login(config)
-    client = MaveoClient(auth, config)
+async def cmd_add_guest(session, config, device_id: str, ttl: int, admin: bool):
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
     rights = RIGHTS_ADMIN if admin else RIGHTS_RESTRICTED
-    u = client.add_guest_user(device_id, ttl, rights=rights)
+    u = await client.add_guest_user(device_id, ttl, rights=rights)
     print("Guest user created:")
     print(f"  user_id : {u.user_id}")
     print(f"  token   : {u.token}")
@@ -194,29 +196,29 @@ def cmd_add_guest(config, device_id: str, ttl: int, admin: bool):
     print(f"  ttl     : {u.ttl}")
 
 
-def cmd_edit_guest(config, device_id: str, user_id: str,
+async def cmd_edit_guest(session, config, device_id: str, user_id: str,
                    rights: int | None, name: str | None):
-    auth = _login(config)
-    client = MaveoClient(auth, config)
-    client.edit_guest_user(device_id, user_id,
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
+    await client.edit_guest_user(device_id, user_id,
                            rights=rights,
                            nametag1=name)
     print(f"Guest user {user_id} updated.")
 
 
-def cmd_remove_guest(config, device_id: str, user_id: str):
-    auth = _login(config)
-    client = MaveoClient(auth, config)
-    client.remove_guest_user(device_id, user_id)
+async def cmd_remove_guest(session, config, device_id: str, user_id: str):
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
+    await client.remove_guest_user(device_id, user_id)
     print(f"Guest user {user_id} removed.")
 
 
-def _fetch_device_info(auth, config, device_id: str, need_gps: bool, need_name: bool) -> dict:
+async def _fetch_device_info(session, auth, config, device_id: str, need_gps: bool, need_name: bool) -> dict:
     """Fetch device name and/or GPS from the stick via MQTT."""
     result = {}
 
     async def _run():
-        async with MaveoIoTClient(auth, config, device_id) as iot:
+        async with MaveoIoTClient(session, auth, config, device_id) as iot:
             await iot.subscribe()
             if need_name:
                 await iot.send(Command.NAME_READ)
@@ -232,16 +234,16 @@ def _fetch_device_info(auth, config, device_id: str, need_gps: bool, need_name: 
                         result["lat"] = d.get("lat", 0.0)
                         result["lng"] = d.get("lng", 0.0)
 
-    asyncio.run(_run())
+    await _run()
     return result
 
 
-def cmd_share_guest(config, device_id: str, user_id: str,
+async def cmd_share_guest(session, config, device_id: str, user_id: str,
                     device_name: str | None, location_name: str | None,
                     latitude: float | None, longitude: float | None):
-    auth = _login(config)
-    client = MaveoClient(auth, config)
-    users = client.list_guest_users(device_id)
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
+    users = await client.list_guest_users(device_id)
     guest = next((u for u in users if u.user_id == user_id), None)
     if guest is None:
         print(f"Guest user {user_id} not found.", file=sys.stderr)
@@ -252,7 +254,7 @@ def cmd_share_guest(config, device_id: str, user_id: str,
 
     if need_name or need_gps:
         print("Fetching device data from stick via MQTT...")
-        info = _fetch_device_info(auth, config, device_id, need_gps=need_gps, need_name=need_name)
+        info = await _fetch_device_info(session, auth, config, device_id, need_gps=need_gps, need_name=need_name)
         if need_name:
             device_name = info.get("name") or device_id
         if need_gps:
@@ -290,40 +292,38 @@ _ACTIONS = {
     "status":       Command.STATUS,
 }
 
-def cmd_control(config, device_id: str, action: str, listen: float):
-    auth = _login(config)
-    client = MaveoClient(auth, config)
+async def cmd_control(session, config, device_id: str, action: str, listen: float):
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
 
     # The cloud status field is an unreliable liveness signal — it can report a
     # stale disconnect while the device still answers over MQTT — so we probe
     # rather than gate on it. (The session UUID is not needed for MQTT topics.)
-    status = client.get_device_status(device_id)
+    status = await client.get_device_status(device_id)
     if not status.is_online:
         print(f"Warning: cloud reports status '{status.device}'; sending anyway...", file=sys.stderr)
     print(f"Device  : {status.device}")
     print(f"Sending : {action} → {_ACTIONS[action]}")
 
     async def _run():
-        async with MaveoIoTClient(auth, config, device_id) as iot:
+        async with MaveoIoTClient(session, auth, config, device_id) as iot:
             print("WebSocket connected")
             suback = await iot.subscribe()
             print(f"Subscribed ({device_id}/rsp): {suback}")
             await iot.send(_ACTIONS[action])
             print("Command sent. Listening for responses...")
-            deadline = asyncio.get_event_loop().time() + listen
-            while asyncio.get_event_loop().time() < deadline:
+            deadline = asyncio.get_running_loop().time() + listen
+            while asyncio.get_running_loop().time() < deadline:
                 pkt = await iot.receive(timeout=1.0)
                 if pkt:
                     print(f"  << {pkt}")
 
-    asyncio.run(_run())
+    await _run()
 
 
-def cmd_raw(config, device_id: str, payload: str, listen: float, topic: str | None):
+async def cmd_raw(session, config, device_id: str, payload: str, listen: float, topic: str | None):
     """Send a raw JSON payload to the device command topic and print all responses."""
     import json as _json
-
-    from maveo.iot import _mqtt_publish_packet
 
     try:
         command = _json.loads(payload)
@@ -331,10 +331,10 @@ def cmd_raw(config, device_id: str, payload: str, listen: float, topic: str | No
         print(f"Invalid JSON: {e}", file=sys.stderr)
         sys.exit(1)
 
-    auth = _login(config)
-    client = MaveoClient(auth, config)
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
 
-    status = client.get_device_status(device_id)
+    status = await client.get_device_status(device_id)
     if not status.is_online:
         print(f"Warning: cloud reports status '{status.device}'; sending anyway...", file=sys.stderr)
 
@@ -344,31 +344,30 @@ def cmd_raw(config, device_id: str, payload: str, listen: float, topic: str | No
     print(f"Payload : {_json.dumps(command)}")
 
     async def _run():
-        async with MaveoIoTClient(auth, config, device_id) as iot:
+        async with MaveoIoTClient(session, auth, config, device_id) as iot:
             print("WebSocket connected")
             suback = await iot.subscribe()
             print(f"SUBACK  : {suback}")
 
-            raw_bytes = _json.dumps(command).encode()
-            await iot._ws.send(_mqtt_publish_packet(cmd_topic, raw_bytes))
-            print(f"Sent    : {raw_bytes.decode()}")
+            await iot.send(command, topic=cmd_topic)
+            print(f"Sent    : {_json.dumps(command)}")
             print(f"Listening for {listen}s...")
 
-            deadline = asyncio.get_event_loop().time() + listen
-            while asyncio.get_event_loop().time() < deadline:
+            deadline = asyncio.get_running_loop().time() + listen
+            while asyncio.get_running_loop().time() < deadline:
                 pkt = await iot.receive(timeout=1.0)
                 if pkt:
                     print(f"  << {pkt}")
 
-    asyncio.run(_run())
+    await _run()
 
 
-def cmd_info(config, device_id: str):
+async def cmd_info(session, config, device_id: str):
     """Query all IoT read commands and display results in a human-readable form."""
-    auth = _login(config)
-    client = MaveoClient(auth, config)
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
 
-    status = client.get_device_status(device_id)
+    status = await client.get_device_status(device_id)
     if not status.is_online:
         print(f"Warning: cloud reports status '{status.device}'; probing device anyway...", file=sys.stderr)
 
@@ -386,7 +385,7 @@ def cmd_info(config, device_id: str):
 
     async def _run():
         results = {}
-        async with MaveoIoTClient(auth, config, device_id) as iot:
+        async with MaveoIoTClient(session, auth, config, device_id) as iot:
             await iot.subscribe()
             for label, cmd in READ_COMMANDS:
                 await iot.send(cmd)
@@ -397,7 +396,7 @@ def cmd_info(config, device_id: str):
                     results[label] = None
         return results
 
-    results = asyncio.run(_run())
+    results = await _run()
 
     print(f"{'Device ID':<20}: {device_id}")
     print(f"{'Cloud status':<20}: {status.device}")
@@ -453,7 +452,7 @@ _BUGREPORT_READ_COMMANDS = [
 ]
 
 
-def _bugreport_device(client, auth, config, device: "Device", redact: bool, verbose: bool) -> list[str]:
+async def _bugreport_device(session, client, auth, config, device: "Device", redact: bool, verbose: bool) -> list[str]:
     """Return report lines for a single device."""
     import json as _json
 
@@ -461,7 +460,7 @@ def _bugreport_device(client, auth, config, device: "Device", redact: bool, verb
 
     lines.append("--- Cloud Status ---")
     try:
-        status = client.get_device_status(device.id)
+        status = await client.get_device_status(device.id)
         session_display = "(empty)" if not status.session else (
             "<redacted>" if redact else status.session
         )
@@ -483,7 +482,7 @@ def _bugreport_device(client, auth, config, device: "Device", redact: bool, verb
 
     async def _run():
         results = {}
-        async with MaveoIoTClient(auth, config, device.id) as iot:
+        async with MaveoIoTClient(session, auth, config, device.id) as iot:
             await iot.subscribe()
             for label, cmd, _ in _BUGREPORT_READ_COMMANDS:
                 await iot.send(cmd)
@@ -492,7 +491,7 @@ def _bugreport_device(client, auth, config, device: "Device", redact: bool, verb
         return results
 
     try:
-        results = asyncio.run(_run())
+        results = await _run()
     except Exception as e:  # noqa: BLE001 - report the error and keep going
         lines.append(f"ERROR fetching IoT data: {e}")
         return lines
@@ -545,13 +544,8 @@ def _bugreport_device(client, auth, config, device: "Device", redact: bool, verb
     return lines
 
 
-def cmd_bugreport(config, device_id: str | None, redact: bool, verbose: bool):
-    """Collect all available device info into a single pasteable bug report."""
+def _version() -> str:
     import importlib.metadata
-    from datetime import datetime
-
-    auth = _login(config)
-    client = MaveoClient(auth, config)
 
     try:
         version = importlib.metadata.version("maveo")
@@ -567,14 +561,24 @@ def cmd_bugreport(config, device_id: str | None, redact: bool, verbose: bool):
                 version = _json.load(_f).get("version", "unknown")
         except Exception:  # noqa: BLE001 - report the error and keep going
             version = "unknown"
+    return version
 
+
+async def cmd_bugreport(session, config, device_id: str | None, redact: bool, verbose: bool):
+    """Collect all available device info into a single pasteable bug report."""
+    from datetime import datetime
+
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
+
+    version = _version()
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     if device_id:
         devices = [Device(id=device_id, name=device_id, device_type="unknown")]
     else:
         try:
-            devices = client.list_devices()
+            devices = await client.list_devices()
         except Exception as e:  # noqa: BLE001 - report the error and keep going
             print(f"ERROR listing devices: {e}", file=sys.stderr)
             sys.exit(1)
@@ -590,7 +594,7 @@ def cmd_bugreport(config, device_id: str | None, redact: bool, verbose: bool):
 
     for device in devices:
         lines.append("")
-        lines.extend(_bugreport_device(client, auth, config, device, redact, verbose))
+        lines.extend(await _bugreport_device(session, client, auth, config, device, redact, verbose))
 
     lines.append("```")
     print("\n".join(lines))
@@ -621,8 +625,8 @@ def cmd_firebase_rc():
     print(json.dumps(rc, indent=2))
 
 
-def cmd_pro_customer(config, email: str):
-    auth = _login(config)
+async def cmd_pro_customer(session, config, email: str):
+    auth = await _login(session, config)
     pro = MaveoProClient(auth, email)
     c = pro.get_customer()
     print(f"Name    : {c.full_name}")
@@ -643,16 +647,53 @@ def cmd_pro_customer(config, email: str):
             print(f"  [{d.serial_number}]  type={d.device_type}")
 
 
-def cmd_rename(config, device_id: str, name: str):
-    auth = _login(config)
-    client = MaveoClient(auth, config)
-    client.set_device_name(device_id, name)
+async def cmd_rename(session, config, device_id: str, name: str):
+    auth = await _login(session, config)
+    client = MaveoClient(session, auth, config)
+    await client.set_device_name(device_id, name)
     print(f"Device {device_id} renamed to '{name}'.")
 
 
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
+
+async def _run_cloud_command(args):
+    """Run a command that signs in to the Maveo cloud."""
+    config = get_config(Region(args.region))
+    async with aiohttp.ClientSession() as session:
+        if args.command == "login":
+            await cmd_login(session, config)
+        elif args.command == "devices":
+            await cmd_devices(session, config)
+        elif args.command == "status":
+            await cmd_status(session, config, args.device_id)
+        elif args.command == "guests":
+            await cmd_guests(session, config, args.device_id)
+        elif args.command == "add-guest":
+            await cmd_add_guest(session, config, args.device_id, args.ttl, args.admin)
+        elif args.command == "edit-guest":
+            rights = RIGHTS_ADMIN if args.admin else (RIGHTS_RESTRICTED if args.restricted else None)
+            await cmd_edit_guest(session, config, args.device_id, args.user_id, rights, args.name)
+        elif args.command == "remove-guest":
+            await cmd_remove_guest(session, config, args.device_id, args.user_id)
+        elif args.command == "share-guest":
+            await cmd_share_guest(session, config, args.device_id, args.user_id, args.name,
+                            args.location, args.latitude, args.longitude)
+        elif args.command == "info":
+            await cmd_info(session, config, args.device_id)
+        elif args.command == "bugreport":
+            await cmd_bugreport(session, config, args.device_id, redact=not args.no_redact, verbose=args.verbose)
+        elif args.command == "control":
+            await cmd_control(session, config, args.device_id, args.action, args.listen)
+        elif args.command == "raw":
+            await cmd_raw(session, config, args.device_id, args.payload, args.listen, args.topic)
+        elif args.command == "pro-customer":
+            email = args.email or get_credentials()[0]
+            await cmd_pro_customer(session, config, email)
+        elif args.command == "rename":
+            await cmd_rename(session, config, args.device_id, args.name)
+
 
 def main():
     parser = argparse.ArgumentParser(
@@ -766,40 +807,8 @@ def main():
         cmd_firebase_rc()
         return
 
-    config = get_config(Region(args.region))
-
     try:
-        if args.command == "login":
-            cmd_login(config)
-        elif args.command == "devices":
-            cmd_devices(config)
-        elif args.command == "status":
-            cmd_status(config, args.device_id)
-        elif args.command == "guests":
-            cmd_guests(config, args.device_id)
-        elif args.command == "add-guest":
-            cmd_add_guest(config, args.device_id, args.ttl, args.admin)
-        elif args.command == "edit-guest":
-            rights = RIGHTS_ADMIN if args.admin else (RIGHTS_RESTRICTED if args.restricted else None)
-            cmd_edit_guest(config, args.device_id, args.user_id, rights, args.name)
-        elif args.command == "remove-guest":
-            cmd_remove_guest(config, args.device_id, args.user_id)
-        elif args.command == "share-guest":
-            cmd_share_guest(config, args.device_id, args.user_id, args.name,
-                            args.location, args.latitude, args.longitude)
-        elif args.command == "info":
-            cmd_info(config, args.device_id)
-        elif args.command == "bugreport":
-            cmd_bugreport(config, args.device_id, redact=not args.no_redact, verbose=args.verbose)
-        elif args.command == "control":
-            cmd_control(config, args.device_id, args.action, args.listen)
-        elif args.command == "raw":
-            cmd_raw(config, args.device_id, args.payload, args.listen, args.topic)
-        elif args.command == "pro-customer":
-            email = args.email or get_credentials()[0]
-            cmd_pro_customer(config, email)
-        elif args.command == "rename":
-            cmd_rename(config, args.device_id, args.name)
+        asyncio.run(_run_cloud_command(args))
     except MaveoProError as e:
         print(f"MaveoPro error: {e}", file=sys.stderr)
         sys.exit(1)

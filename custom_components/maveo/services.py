@@ -75,9 +75,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         await data.session.async_ensure_valid_for_action()
         client = data.session.client
         try:
-            guest = await hass.async_add_executor_job(
-                client.add_guest_user, device_id, ttl_hours * 3600, rights
-            )
+            guest = await client.add_guest_user(device_id, ttl_hours * 3600, rights)
         except APIError as err:
             raise translated(HomeAssistantError, "guest_create_failed", err) from err
 
@@ -89,11 +87,8 @@ def async_register_services(hass: HomeAssistant) -> None:
         lat = device_data.get("gps_lat") or 0.0
         lng = device_data.get("gps_lng") or 0.0
         name = device_data.get("device_name") or data.devices[device_id].name
-        link = await hass.async_add_executor_job(
-            lambda: client.generate_guest_link(
-                guest, device_id, name,
-                location_name=name, latitude=lat, longitude=lng,
-            )
+        link = client.generate_guest_link(
+            guest, device_id, name, location_name=name, latitude=lat, longitude=lng
         )
 
         _LOGGER.info(
@@ -119,9 +114,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         await data.session.async_ensure_valid_for_action()
         client = data.session.client
         try:
-            await hass.async_add_executor_job(
-                client.remove_guest_user, device_id, user_id
-            )
+            await client.remove_guest_user(device_id, user_id)
         except APIError as err:
             raise translated(HomeAssistantError, "guest_remove_failed", err) from err
 

@@ -105,15 +105,13 @@ class MaveoGuestQRCamera(MaveoGuestEntity, Camera):
         name = device_data.get("device_name") or self._device.name
 
         try:
-            link = await self.hass.async_add_executor_job(
-                lambda: self._client.generate_guest_link(
-                    guest,
-                    self._device.id,
-                    name,
-                    location_name=name,
-                    latitude=lat,
-                    longitude=lng,
-                )
+            link = self._client.generate_guest_link(
+                guest,
+                self._device.id,
+                name,
+                location_name=name,
+                latitude=lat,
+                longitude=lng,
             )
             return await self.hass.async_add_executor_job(_generate_qr_jpeg, link)
         except Exception as err:  # noqa: BLE001 - no image rather than a broken camera

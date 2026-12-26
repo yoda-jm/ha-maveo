@@ -21,6 +21,8 @@ import contextlib
 import logging
 import time
 
+from aiohttp import ClientSession
+
 from .auth import AuthResult
 from .config import Config
 from .iot import MaveoIoTClient
@@ -34,7 +36,8 @@ PING_INTERVAL = 20.0
 class MqttLink:
     """The MQTT connection of one stick, shared by its polls and commands."""
 
-    def __init__(self, device_id: str) -> None:
+    def __init__(self, http: ClientSession, device_id: str) -> None:
+        self._http = http
         self.device_id = device_id
         # Held for a whole exchange (a poll, a command, a ping).
         self.lock = asyncio.Lock()
@@ -62,7 +65,7 @@ class MqttLink:
         if self._iot is not None:
             return self._iot, False
 
-        iot = MaveoIoTClient(auth, config, self.device_id)
+        iot = MaveoIoTClient(self._http, auth, config, self.device_id)
         try:
             await iot.connect()
             await iot.subscribe()

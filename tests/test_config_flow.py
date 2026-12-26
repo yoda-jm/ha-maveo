@@ -87,7 +87,7 @@ async def test_unexpected_error_is_logged(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    def broken(*_: object) -> None:
+    async def broken(*_: object) -> None:
         raise RuntimeError("bug")
 
     monkeypatch.setattr(config_flow, "authenticate", broken)

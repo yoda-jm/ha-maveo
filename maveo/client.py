@@ -1,15 +1,16 @@
 """Maveo HTTP API client."""
 
 import base64
+import json
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 from urllib.parse import unquote_plus, urlencode
 
-import requests
-from Crypto.Cipher import AES
-from Crypto.Util.Padding import pad, unpad
+import aiohttp
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.padding import PKCS7
 
 from .auth import AuthResult
 from .config import Config
@@ -19,6 +20,8 @@ from .config import Config
 # All Maveo apps share this key; it is used directly (no PBKDF2).
 _DEEP_LINK_KEY = base64.b64decode("zbH/cSqJIcgIta9NEhfJ8GSuT79dTQNDB2AcPBfLxyo=")
 _DEEP_LINK_BASE_URL = "https://deeplink.marantec-cloud.de"
+
+_TIMEOUT = aiohttp.ClientTimeout(total=10)
 
 
 @dataclass
@@ -135,8 +138,10 @@ def decode_guest_link(url: str) -> dict[str, Any]:
         raise ValueError(f"Expected 16-byte IV, got {len(iv)}")
 
     try:
-        cipher = AES.new(_DEEP_LINK_KEY, AES.MODE_CBC, iv)
-        plaintext = unpad(cipher.decrypt(ct), 16).decode()
+        decryptor = Cipher(algorithms.AES(_DEEP_LINK_KEY), modes.CBC(iv)).decryptor()
+        unpadder = PKCS7(128).unpadder()
+        padded = decryptor.update(ct) + decryptor.finalize()
+        plaintext = (unpadder.update(padded) + unpadder.finalize()).decode()
     except Exception as e:
         raise ValueError(f"Decryption failed: {e}") from e
 
@@ -150,27 +155,26 @@ class MaveoClient:
     Requires a valid AuthResult from maveo.auth.authenticate().
     """
 
-    _HEADERS: ClassVar[dict[str, str]] = {
-        "Content-Type": "application/json",
-        "User-Agent": "MaveoApp/2.6.0",
-    }
-
-    def __init__(self, auth: AuthResult, config: Config):
+    def __init__(
+        self, session: aiohttp.ClientSession, auth: AuthResult, config: Config
+    ) -> None:
+        self._session = session
         self._auth = auth
         self._config = config
-        self._session = requests.Session()
-        self._session.headers.update(self._HEADERS)
-        self._session.headers["Authorization"] = f"Bearer {auth.id_token}"
-        self._session.headers["x-client-id"] = config.client_id
+        self._headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "MaveoApp/2.6.0",
+            "Authorization": f"Bearer {auth.id_token}",
+            "x-client-id": config.client_id,
+        }
 
     # ------------------------------------------------------------------
     # Devices
     # ------------------------------------------------------------------
 
-    def list_devices(self) -> list[Device]:
+    async def list_devices(self) -> list[Device]:
         """Return all devices owned by the authenticated user."""
-        data = self._post(
-            self._config.api_admin_url,
+        data = await self._post(
             {"owner": self._auth.identity_id, "command": "list_device"},
         )
         return [
@@ -178,13 +182,12 @@ class MaveoClient:
             for d in data or []
         ]
 
-    def get_device_status(self, device_id: str) -> DeviceStatus:
+    async def get_device_status(self, device_id: str) -> DeviceStatus:
         """
         Return the current cloud status of a device.
         The session UUID is required to send IoT commands.
         """
-        data = self._post(
-            self._config.api_admin_url,
+        data = await self._post(
             {"deviceid": device_id, "command": "status"},
         )
         if not isinstance(data, dict):
@@ -197,10 +200,9 @@ class MaveoClient:
             session=data.get("session", ""),
         )
 
-    def set_device_name(self, device_id: str, name: str) -> None:
+    async def set_device_name(self, device_id: str, name: str) -> None:
         """Rename a device."""
-        self._post(
-            self._config.api_admin_url,
+        await self._post(
             {"deviceid": device_id, "command": "set_device_name", "name": name},
         )
 
@@ -208,10 +210,9 @@ class MaveoClient:
     # Guest users
     # ------------------------------------------------------------------
 
-    def list_guest_users(self, device_id: str) -> list[GuestUser]:
+    async def list_guest_users(self, device_id: str) -> list[GuestUser]:
         """Return all guest users for a device."""
-        data = self._post(
-            self._config.api_admin_url,
+        data = await self._post(
             {"deviceid": device_id, "command": "list_user"},
         )
         return [
@@ -227,18 +228,18 @@ class MaveoClient:
             for u in data or []
         ]
 
-    def add_guest_user(self, device_id: str, ttl_seconds: int,
-                       rights: int = RIGHTS_RESTRICTED) -> GuestUser:
+    async def add_guest_user(self, device_id: str, ttl_seconds: int,
+                             rights: int = RIGHTS_RESTRICTED) -> GuestUser:
         """
         Create a temporary guest user.
         rights: RIGHTS_RESTRICTED (0, default) or RIGHTS_ADMIN (1).
         Returns the new user including their token.
         Note: HTTP 201 on success.
         """
-        data = self._post_201(
-            self._config.api_admin_url,
+        data = await self._post(
             {"deviceid": device_id, "command": "add_user",
              "ttl": ttl_seconds, "rights": rights},
+            expect=201,
         )
         return GuestUser(
             user_id=data["userid"],
@@ -250,7 +251,7 @@ class MaveoClient:
             nametag3=data.get("nametag3", ""),
         )
 
-    def edit_guest_user(self, device_id: str, user_id: str, *,
+    async def edit_guest_user(self, device_id: str, user_id: str, *,
                         rights: int | None = None,
                         nametag1: str | None = None,
                         nametag2: str | None = None,
@@ -268,12 +269,11 @@ class MaveoClient:
             payload["nametag2"] = nametag2
         if nametag3 is not None:
             payload["nametag3"] = nametag3
-        self._post(self._config.api_admin_url, payload)
+        await self._post(payload)
 
-    def remove_guest_user(self, device_id: str, user_id: str) -> None:
+    async def remove_guest_user(self, device_id: str, user_id: str) -> None:
         """Delete a guest user."""
-        self._post(
-            self._config.api_admin_url,
+        await self._post(
             {"deviceid": device_id, "command": "remove_user", "userid": user_id},
         )
 
@@ -324,8 +324,10 @@ class MaveoClient:
         })
 
         iv = os.urandom(16)
-        cipher = AES.new(_DEEP_LINK_KEY, AES.MODE_CBC, iv)
-        ct = cipher.encrypt(pad(payload.encode(), 16))
+        encryptor = Cipher(algorithms.AES(_DEEP_LINK_KEY), modes.CBC(iv)).encryptor()
+        padder = PKCS7(128).padder()
+        padded = padder.update(payload.encode()) + padder.finalize()
+        ct = encryptor.update(padded) + encryptor.finalize()
 
         data_param = base64.b64encode(iv).decode() + base64.b64encode(ct).decode()
         return f"{_DEEP_LINK_BASE_URL}?data={data_param}"
@@ -334,51 +336,36 @@ class MaveoClient:
     # Internal
     # ------------------------------------------------------------------
 
-    def _post(self, url: str, payload: dict[str, Any]) -> Any:
+    async def _post(self, payload: dict[str, Any], expect: int | None = None) -> Any:
         """POST a command and return the decoded JSON reply.
 
+        Any status below 400 is a success, unless `expect` names the only one.
         Returns None when the cloud answers with no body. It does so with
         HTTP 204 for `list_device` on an account that owns no stick (#11),
         where a list would be expected.
         """
+        command = payload["command"]
+        url = self._config.api_admin_url
         try:
-            resp = self._session.post(url, json=payload, timeout=10)
-        except requests.RequestException as e:
-            raise APIError(f"{payload['command']}: request to {url} failed: {e}") from e
-
-        if not resp.ok:
+            async with self._session.post(
+                url, json=payload, headers=self._headers, timeout=_TIMEOUT
+            ) as resp:
+                status = resp.status
+                content = await resp.read()
+        except (aiohttp.ClientError, TimeoutError) as e:
             raise APIError(
-                f"{payload['command']}: unexpected HTTP {resp.status_code} from {url}"
-            )
+                f"{command}: request to {url} failed: {str(e) or type(e).__name__}"
+            ) from e
 
-        if resp.status_code == 204 or not resp.content:
+        if status >= 400 or (expect is not None and status != expect):
+            raise APIError(f"{command}: unexpected HTTP {status} from {url}")
+
+        if expect is None and not content:
             return None
 
         try:
-            return resp.json()
+            return json.loads(content)
         except ValueError as e:
             raise APIError(
-                f"{payload['command']}: invalid JSON (HTTP {resp.status_code})"
-                f" from {url}: {e}"
+                f"{command}: invalid JSON (HTTP {status}) from {url}: {e}"
             ) from e
-
-    def _post_201(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """POST expecting HTTP 201 Created."""
-        try:
-            resp = self._session.post(url, json=payload, timeout=10)
-        except requests.RequestException as e:
-            raise APIError(f"{payload['command']}: request to {url} failed: {e}") from e
-
-        if resp.status_code != 201:
-            raise APIError(
-                f"{payload['command']}: unexpected HTTP {resp.status_code} from {url}"
-            )
-
-        try:
-            reply: dict[str, Any] = resp.json()
-        except ValueError as e:
-            raise APIError(
-                f"{payload['command']}: invalid JSON (HTTP {resp.status_code})"
-                f" from {url}: {e}"
-            ) from e
-        return reply
