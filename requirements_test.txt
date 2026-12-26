@@ -2,6 +2,13 @@
 pytest-homeassistant-custom-component==0.13.375
 moto[server,cognitoidp,cognitoidentity]==5.2.5
 hypothesis==6.177.0
+mypy==2.5.0
+types-qrcode==8.3.0.20261226
+types-requests==2.33.0.20261030
+boto3-stubs[cognito-idp,cognito-identity]==1.45.8
+# Home Assistant pulls habluetooth unpinned; 10.0 removed habluetooth.util.recover_adapter,
+# which the pytest-homeassistant-custom-component fixtures patch.
+habluetooth==9.0.0
 # manifest.json requirements
 boto3==1.45.1
 pycryptodome==4.8.0

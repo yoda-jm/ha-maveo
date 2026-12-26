@@ -16,11 +16,14 @@ import hashlib
 import hmac
 import json
 import ssl
+from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import ClassVar
+from typing import Any, ClassVar, Self
 
 import websockets
+from websockets.asyncio.client import ClientConnection
 from websockets.protocol import State
+from websockets.typing import Data, Subprotocol
 
 from .auth import AuthResult
 from .config import Config
@@ -31,34 +34,34 @@ from .config import Config
 
 class Command:
     # Actions
-    LIGHT_ON: ClassVar[dict] = {"AtoS_l": 1}
-    LIGHT_OFF: ClassVar[dict] = {"AtoS_l": 0}
-    GARAGE_OPEN: ClassVar[dict] = {"AtoS_g": 1}   # confirmed live: opens door
-    GARAGE_CLOSE: ClassVar[dict] = {"AtoS_g": 2}   # confirmed live: closes door
-    GARAGE_STOP: ClassVar[dict] = {"AtoS_g": 0}   # confirmed live: stops door mid-travel
-    GARAGE_VENTILATE: ClassVar[dict] = {"AtoS_g": 3}   # ventilation position (which intermediate position is used: conflicting docs)
+    LIGHT_ON: ClassVar[dict[str, int]] = {"AtoS_l": 1}
+    LIGHT_OFF: ClassVar[dict[str, int]] = {"AtoS_l": 0}
+    GARAGE_OPEN: ClassVar[dict[str, int]] = {"AtoS_g": 1}   # confirmed live: opens door
+    GARAGE_CLOSE: ClassVar[dict[str, int]] = {"AtoS_g": 2}   # confirmed live: closes door
+    GARAGE_STOP: ClassVar[dict[str, int]] = {"AtoS_g": 0}   # confirmed live: stops door mid-travel
+    GARAGE_VENTILATE: ClassVar[dict[str, int]] = {"AtoS_g": 3}   # ventilation position (which intermediate position is used: conflicting docs)
     # Read commands
-    STATUS: ClassVar[dict] = {"AtoS_s": 0}   # → StoA_s: door position int
+    STATUS: ClassVar[dict[str, int]] = {"AtoS_s": 0}   # → StoA_s: door position int
                                      #   NOTE: also triggers a full state dump (see docs/iot-mqtt.md):
                                      #   weather, ventilation, sensor, GPS, WiFi, ime_learn — StoA_s arrives last
-    VERSION: ClassVar[dict] = {"AtoS_v": 0}   # → StoA_v: firmware version string (e.g. "1.2.0")
-    LIGHT_READ: ClassVar[dict] = {"AtoS_l_r": 0} # → StoA_l_r: light state (0=off, 1=on)
-    SERIAL: ClassVar[dict] = {"AtoS_get_serial": 0}  # → StoA_serial: serial number string
-    NAME_READ: ClassVar[dict] = {"AtoS_name_r": 0}      # → StoA_name_r: device name string
-    TTC_READ: ClassVar[dict] = {"AtoS_ttc_r": 0}       # → StoA_ttc_r: time-to-close minutes (0=disabled)
-    BUZZER_READ: ClassVar[dict] = {"AtoS_buzzer_r": 0}    # → StoA_buzzer_r: buzzer state string
-    GPS_READ: ClassVar[dict] = {"AtoS_gps_req": 0}     # → StoA_gps: {lat, lng} or 0 if unavailable
-    WIFI_READ: ClassVar[dict] = {"AtoS_wifi_ap": 0}     # → StoA_wifi_ap: {ssid, ip, mac, rssi, error}
+    VERSION: ClassVar[dict[str, int]] = {"AtoS_v": 0}   # → StoA_v: firmware version string (e.g. "1.2.0")
+    LIGHT_READ: ClassVar[dict[str, int]] = {"AtoS_l_r": 0} # → StoA_l_r: light state (0=off, 1=on)
+    SERIAL: ClassVar[dict[str, int]] = {"AtoS_get_serial": 0}  # → StoA_serial: serial number string
+    NAME_READ: ClassVar[dict[str, int]] = {"AtoS_name_r": 0}      # → StoA_name_r: device name string
+    TTC_READ: ClassVar[dict[str, int]] = {"AtoS_ttc_r": 0}       # → StoA_ttc_r: time-to-close minutes (0=disabled)
+    BUZZER_READ: ClassVar[dict[str, int]] = {"AtoS_buzzer_r": 0}    # → StoA_buzzer_r: buzzer state string
+    GPS_READ: ClassVar[dict[str, int]] = {"AtoS_gps_req": 0}     # → StoA_gps: {lat, lng} or 0 if unavailable
+    WIFI_READ: ClassVar[dict[str, int]] = {"AtoS_wifi_ap": 0}     # → StoA_wifi_ap: {ssid, ip, mac, rssi, error}
     # Commands found in binary / confirmed in STATUS dump (payload value TBC)
-    SENSOR_PRESENCE: ClassVar[dict] = {"AtoS_sensor": 0, "command": 0}  # → StoA_sensor: {error} — error:2=no sensor, error:0=paired
-    SENSOR_READINGS: ClassVar[dict] = {"AtoS_sensor": 0, "command": 7}  # → StoA_sensor: {temperature_val, humidity_val, battery_val, last_update}
+    SENSOR_PRESENCE: ClassVar[dict[str, int]] = {"AtoS_sensor": 0, "command": 0}  # → StoA_sensor: {error} — error:2=no sensor, error:0=paired
+    SENSOR_READINGS: ClassVar[dict[str, int]] = {"AtoS_sensor": 0, "command": 7}  # → StoA_sensor: {temperature_val, humidity_val, battery_val, last_update}
                                                           #   units: temperature_val 0.01°C, humidity_val 0.01% (unconfirmed — no live sensor)
                                                           #   produces two responses: data packet + {"state":9} (discard)
-    SENSOR_METADATA: ClassVar[dict] = {"AtoS_sensor": 0, "command": 6}  # → StoA_sensor: {name, manufacturer, model, serial_num, fw/sw/hw_rev}
-    SENSOR_FULL: ClassVar[dict] = {"AtoS_sensor": 0, "command": 8}  # → StoA_sensor: readings + metadata combined (commands 6+7)
-    VENTILATION_READ: ClassVar[dict] = {"AtoS_ventilation": 0}  # → StoA_ventilation: runtime state + config
-    WEATHER_READ: ClassVar[dict] = {"AtoS_weather": 0}     # → StoA_weather: {humidity (0.01%), temperature (0.01°C), last_update}
-    IME_LEARN_READ: ClassVar[dict] = {"AtoS_req_ime_learn": 0}  # → StoA_ime_learn: {open, close} (1=learned)
+    SENSOR_METADATA: ClassVar[dict[str, int]] = {"AtoS_sensor": 0, "command": 6}  # → StoA_sensor: {name, manufacturer, model, serial_num, fw/sw/hw_rev}
+    SENSOR_FULL: ClassVar[dict[str, int]] = {"AtoS_sensor": 0, "command": 8}  # → StoA_sensor: readings + metadata combined (commands 6+7)
+    VENTILATION_READ: ClassVar[dict[str, int]] = {"AtoS_ventilation": 0}  # → StoA_ventilation: runtime state + config
+    WEATHER_READ: ClassVar[dict[str, int]] = {"AtoS_weather": 0}     # → StoA_weather: {humidity (0.01%), temperature (0.01°C), last_update}
+    IME_LEARN_READ: ClassVar[dict[str, int]] = {"AtoS_req_ime_learn": 0}  # → StoA_ime_learn: {open, close} (1=learned)
 
 
 # Door position enum (DoorPosition) from binary string table, sequential from 0.
@@ -86,15 +89,13 @@ DOOR_POSITION_NAMES = {
 # SigV4 query-param signing for WebSocket
 # ---------------------------------------------------------------------------
 
-def _hmac_sha256(key: bytes | str, data: str) -> bytes:
-    if isinstance(key, str):
-        key = key.encode()
+def _hmac_sha256(key: bytes, data: str) -> bytes:
     return hmac.new(key, data.encode(), hashlib.sha256).digest()
 
 
 def _sigv4_headers(hostname: str, region: str,
                    access_key: str, secret_key: str,
-                   session_token: str) -> dict:
+                   session_token: str) -> dict[str, str]:
     """
     Build AWS SigV4 Authorization headers for MQTT-over-WebSocket.
     Uses header-based authentication (not query params).
@@ -222,7 +223,7 @@ def _decode_remaining_length(data: bytes) -> tuple[int, int]:
     raise ValueError("Malformed remaining-length field")
 
 
-def _parse_mqtt_packet(data: bytes) -> dict:
+def _parse_mqtt_packet(data: bytes) -> dict[str, Any]:
     """Parse a received MQTT packet into a dict for logging/inspection."""
     if len(data) < 2:
         return {"type": "unknown", "raw": data.hex()}
@@ -233,7 +234,7 @@ def _parse_mqtt_packet(data: bytes) -> dict:
         8: "SUBSCRIBE", 9: "SUBACK", 12: "PINGREQ", 13: "PINGRESP",
         14: "DISCONNECT",
     }
-    result = {"type": names.get(msg_type, f"0x{data[0]:02x}"), "raw": data.hex()}
+    result: dict[str, Any] = {"type": names.get(msg_type, f"0x{data[0]:02x}"), "raw": data.hex()}
 
     try:
         _, rl_size = _decode_remaining_length(data)
@@ -253,7 +254,7 @@ def _parse_mqtt_packet(data: bytes) -> dict:
             result["payload"] = raw_payload.decode(errors="replace")
             try:
                 result["json"] = json.loads(raw_payload)
-            except json.JSONDecodeError:
+            except ValueError:  # not JSON, or not even UTF-8
                 pass
 
     elif msg_type == 9 and len(data) >= hdr + 3:  # SUBACK
@@ -301,7 +302,7 @@ class MaveoIoTClient:
         self._auth      = auth
         self._config    = config
         self._device_id = device_id
-        self._ws        = None
+        self._ws: ClientConnection | None = None
         self._cmd_topic = f"{device_id}/cmd"
         self._rsp_topic = f"{device_id}/rsp"
 
@@ -309,18 +310,18 @@ class MaveoIoTClient:
     # Context manager
     # ------------------------------------------------------------------
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         await self.connect()
         return self
 
-    async def __aexit__(self, *_):
+    async def __aexit__(self, *_: object) -> None:
         await self.close()
 
     # ------------------------------------------------------------------
     # Connection lifecycle
     # ------------------------------------------------------------------
 
-    async def connect(self):
+    async def connect(self) -> None:
         """Open WebSocket, send MQTT CONNECT (client_id = device_id), wait for CONNACK."""
         headers = _sigv4_headers(
             hostname      = self._config.iot_hostname,
@@ -339,7 +340,7 @@ class MaveoIoTClient:
             )
         self._ws = await websockets.connect(
             url,
-            subprotocols=["mqtt"],
+            subprotocols=[Subprotocol("mqtt")],
             additional_headers=headers,
             open_timeout=15,
             ssl=ssl_context,
@@ -350,8 +351,8 @@ class MaveoIoTClient:
             ping_interval=None,
         )
 
-        await self._ws.send(_mqtt_connect_packet(self._device_id))
-        data = await asyncio.wait_for(self._ws.recv(), timeout=10)
+        await self._connection().send(_mqtt_connect_packet(self._device_id))
+        data = await self._recv(10)
         pkt  = _parse_mqtt_packet(data)
         if pkt.get("type") != "CONNACK":
             raise ConnectionError(f"Expected CONNACK, got: {pkt}")
@@ -367,40 +368,48 @@ class MaveoIoTClient:
         """
         return self._ws is not None and self._ws.state is State.OPEN
 
-    async def subscribe(self, topic: str | None = None) -> dict:
+    def _connection(self) -> ClientConnection:
+        if self._ws is None:
+            raise ConnectionError("Not connected")
+        return self._ws
+
+    async def _recv(self, timeout: float) -> bytes:
+        data: Data = await asyncio.wait_for(self._connection().recv(), timeout)
+        return data.encode() if isinstance(data, str) else data
+
+    async def subscribe(self, topic: str | None = None) -> dict[str, Any]:
         """
         Subscribe to a topic and return the SUBACK.
         Defaults to {device_id}/rsp — the device response topic.
         """
         topic = topic or self._rsp_topic
-        await self._ws.send(_mqtt_subscribe_packet(topic, packet_id=1))
-        data = await asyncio.wait_for(self._ws.recv(), timeout=10)
+        await self._connection().send(_mqtt_subscribe_packet(topic, packet_id=1))
+        data = await self._recv(10)
         return _parse_mqtt_packet(data)
 
-    async def send(self, command: dict) -> None:
+    async def send(self, command: Mapping[str, Any]) -> None:
         """Publish a command to {session}/cmd."""
         payload = json.dumps(command).encode()
-        await self._ws.send(_mqtt_publish_packet(self._cmd_topic, payload))
+        await self._connection().send(_mqtt_publish_packet(self._cmd_topic, payload))
 
-    async def receive(self, timeout: float = 5.0) -> dict | None:
+    async def receive(self, timeout: float = 5.0) -> dict[str, Any] | None:
         """Wait for an incoming MQTT packet. Returns None on timeout or connection close."""
         try:
-            data = await asyncio.wait_for(self._ws.recv(), timeout=timeout)
-            return _parse_mqtt_packet(data)
+            return _parse_mqtt_packet(await self._recv(timeout))
         except (TimeoutError, websockets.exceptions.ConnectionClosed):
             return None
 
     async def send_ping(self) -> None:
         """Send MQTT PINGREQ without waiting: the PINGRESP is read later."""
-        await self._ws.send(b"\xc0\x00")
+        await self._connection().send(b"\xc0\x00")
 
     async def ping(self) -> bool:
         """Send MQTT PINGREQ, return True if PINGRESP received."""
-        await self._ws.send(b"\xc0\x00")
+        await self._connection().send(b"\xc0\x00")
         pkt = await self.receive(timeout=5.0)
         return pkt is not None and pkt.get("type") == "PINGRESP"
 
-    async def close(self):
+    async def close(self) -> None:
         if self._ws:
             await self._ws.close()
             self._ws = None

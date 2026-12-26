@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -23,7 +22,7 @@ json_values = st.recursive(
     max_leaves=10,
 )
 topics = st.text(
-    alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="\x00"),
+    alphabet=st.characters(exclude_categories=["Cs"], exclude_characters="\x00"),
     min_size=1,
     max_size=64,
 )
@@ -52,11 +51,6 @@ def test_parser_never_raises_on_garbage(data: bytes) -> None:
     iot._parse_mqtt_packet(bytes([0x20]) + data)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Invalid UTF-8 payloads raise UnicodeDecodeError; fixed in PR #17",
-    raises=UnicodeDecodeError,
-)
 def test_parser_ignores_invalid_utf8_payload() -> None:
     packet = iot._mqtt_publish_packet("1001/rsp", b"\xff\xfe{")
     parsed = iot._parse_mqtt_packet(packet)

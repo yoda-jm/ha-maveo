@@ -4,7 +4,7 @@ import base64
 import os
 import time
 from dataclasses import dataclass, field
-from typing import ClassVar
+from typing import Any, ClassVar
 from urllib.parse import unquote_plus, urlencode
 
 import requests
@@ -57,7 +57,8 @@ _TTL_TIMESTAMP_FLOOR = 1_000_000_000
 @dataclass
 class GuestUser:
     user_id: str
-    token: str
+    # Opens the garage: kept out of repr() so that it can't reach the logs.
+    token: str = field(repr=False)
     rights: str       # "0" = restricted (geofence), "1" = admin (remote)
     ttl: str          # Unix timestamp or seconds left (see expires_at), or "token expired"
     nametag1: str = ""   # set by guest app on first activation (device/app name)
@@ -95,10 +96,14 @@ class GuestUser:
 
 
 class APIError(Exception):
-    pass
+    """A REST command failed.
+
+    The message never holds the request or reply body: these can carry a guest
+    token, which opens the garage, and callers log this error.
+    """
 
 
-def decode_guest_link(url: str) -> dict:
+def decode_guest_link(url: str) -> dict[str, Any]:
     """
     Decrypt a Maveo guest deep link and return the payload as a dict.
 
@@ -135,12 +140,8 @@ def decode_guest_link(url: str) -> dict:
     except Exception as e:
         raise ValueError(f"Decryption failed: {e}") from e
 
-    result = {}
-    for part in plaintext.split("&"):
-        if "=" in part:
-            k, v = part.split("=", 1)
-            result[k] = unquote_plus(v)
-    return result
+    parts = (part.partition("=") for part in plaintext.split("&"))
+    return {key: unquote_plus(value) for key, equals, value in parts if equals}
 
 
 class MaveoClient:
@@ -187,7 +188,9 @@ class MaveoClient:
             {"deviceid": device_id, "command": "status"},
         )
         if not isinstance(data, dict):
-            raise APIError(f"Unexpected status reply for {device_id}: {data!r}")
+            raise APIError(
+                f"Unexpected status reply for {device_id}: {type(data).__name__}"
+            )
         return DeviceStatus(
             device=data.get("device", ""),
             mobile=data.get("mobile", ""),
@@ -256,7 +259,7 @@ class MaveoClient:
         Update mutable fields of a guest user.
         Only fields that are not None are sent.
         """
-        payload: dict = {"deviceid": device_id, "command": "edit", "userid": user_id}
+        payload: dict[str, Any] = {"deviceid": device_id, "command": "edit", "userid": user_id}
         if rights is not None:
             payload["rights"] = rights
         if nametag1 is not None:
@@ -331,7 +334,7 @@ class MaveoClient:
     # Internal
     # ------------------------------------------------------------------
 
-    def _post(self, url: str, payload: dict) -> dict | list | None:
+    def _post(self, url: str, payload: dict[str, Any]) -> Any:
         """POST a command and return the decoded JSON reply.
 
         Returns None when the cloud answers with no body. It does so with
@@ -341,14 +344,11 @@ class MaveoClient:
         try:
             resp = self._session.post(url, json=payload, timeout=10)
         except requests.RequestException as e:
-            raise APIError(
-                f"Request to {url} failed: {e} (payload: {payload})"
-            ) from e
+            raise APIError(f"{payload['command']}: request to {url} failed: {e}") from e
 
         if not resp.ok:
             raise APIError(
-                f"HTTP {resp.status_code} from {url}: {resp.text}"
-                f" (payload: {payload})"
+                f"{payload['command']}: unexpected HTTP {resp.status_code} from {url}"
             )
 
         if resp.status_code == 204 or not resp.content:
@@ -358,29 +358,27 @@ class MaveoClient:
             return resp.json()
         except ValueError as e:
             raise APIError(
-                f"Invalid JSON (HTTP {resp.status_code}) from {url}: {e}"
-                f" (response body: {resp.text!r}, payload: {payload})"
+                f"{payload['command']}: invalid JSON (HTTP {resp.status_code})"
+                f" from {url}: {e}"
             ) from e
 
-    def _post_201(self, url: str, payload: dict) -> dict:
+    def _post_201(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
         """POST expecting HTTP 201 Created."""
         try:
             resp = self._session.post(url, json=payload, timeout=10)
         except requests.RequestException as e:
-            raise APIError(
-                f"Request to {url} failed: {e} (payload: {payload})"
-            ) from e
+            raise APIError(f"{payload['command']}: request to {url} failed: {e}") from e
 
         if resp.status_code != 201:
             raise APIError(
-                f"HTTP {resp.status_code} from {url}: {resp.text}"
-                f" (payload: {payload})"
+                f"{payload['command']}: unexpected HTTP {resp.status_code} from {url}"
             )
 
         try:
-            return resp.json()
+            reply: dict[str, Any] = resp.json()
         except ValueError as e:
             raise APIError(
-                f"Invalid JSON (HTTP {resp.status_code}) from {url}: {e}"
-                f" (response body: {resp.text!r}, payload: {payload})"
+                f"{payload['command']}: invalid JSON (HTTP {resp.status_code})"
+                f" from {url}: {e}"
             ) from e
+        return reply

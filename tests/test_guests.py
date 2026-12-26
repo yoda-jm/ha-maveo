@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from datetime import timedelta
 
+from homeassistant.components.camera import async_get_image
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -58,6 +59,27 @@ async def test_deleted_guest_entities_are_removed(
     assert guest_entities(hass) == set()
     for entity_id in entities:
         assert hass.states.get(entity_id) is None
+
+
+async def test_qr_camera_shows_the_key_only_once_enabled(
+    hass: HomeAssistant, cloud: FakeMaveoApi
+) -> None:
+    cloud.guests.append(dict(GUEST))
+    await add_entry_via_flow(hass)
+    assert not hass.states.async_all("camera")
+
+    registry = er.async_get(hass)
+    (entity_id,) = [e for e in guest_entities(hass) if e.startswith("camera.")]
+    entity = registry.async_get(entity_id)
+    assert entity is not None
+    assert entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+    registry.async_update_entity(entity_id, disabled_by=None)
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    image = await async_get_image(hass, entity_id)
+    assert image.content.startswith(b"\xff\xd8")  # JPEG
 
 
 async def test_failed_fetch_keeps_guest_entities(
@@ -117,6 +139,7 @@ async def test_ttl_as_seconds_left(hass: HomeAssistant, cloud: FakeMaveoApi) -> 
     ]
     assert sensor.state in {"2h 0m", "1h 59m"}
     expires = dt_util.parse_datetime(sensor.attributes["expires_at"])
+    assert expires is not None
     assert abs(expires.timestamp() - (time.time() + 7200)) < 60
 
 
@@ -130,3 +153,20 @@ def test_expires_at_reads_both_forms() -> None:
     assert guest("token expired").is_expired()
     assert guest("3600").is_expired(now=1_800_003_600.0)
     assert not guest("3600").is_expired(now=1_800_003_599.0)
+
+
+async def test_key_takes_the_name_of_the_phone_that_claims_it(
+    hass: HomeAssistant, cloud: FakeMaveoApi
+) -> None:
+    cloud.guests.append(dict(GUEST))
+    await add_entry_via_flow(hass)
+    entity_id = f"sensor.garage_guest_{USER_ID[:8].rstrip('-').replace('-', '_')}"
+    sensor = hass.states.get(entity_id)
+    assert sensor is not None
+    assert sensor.name == f"Garage Guest {USER_ID[:8]}"
+
+    cloud.guests[0]["nametag1"] = "Pixel"
+    await next_guest_poll(hass)
+    sensor = hass.states.get(entity_id)
+    assert sensor is not None
+    assert sensor.name == "Garage Guest Pixel"

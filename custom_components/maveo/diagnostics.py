@@ -9,15 +9,16 @@ from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import REDACTED, async_redact_data
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import DOMAIN
+from .coordinator import MaveoDeviceCoordinator
+from .data import MaveoConfigEntry
 
 TO_REDACT = {
     "email",
     "password",
+    "refresh_token",
     "token",
     "serial",
     "ht_serial",
@@ -31,13 +32,13 @@ TO_REDACT = {
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: MaveoConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    edata = hass.data[DOMAIN][entry.entry_id]
-    auth = edata["auth"]
+    data = entry.runtime_data
+    auth = data.session.auth
     # Error messages can quote request payloads; keep account identifiers out.
-    secrets = [s for s in (edata["email"], auth.identity_id) if s]
+    secrets = [s for s in (entry.data["email"], auth.identity_id) if s]
 
     return {
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
@@ -46,30 +47,28 @@ async def async_get_config_entry_diagnostics(
             device_id: {
                 "device": asdict(device),
                 "state": _coordinator(
-                    edata["coordinators"].get(device_id), secrets
+                    data.coordinators[device_id], secrets
                 ),
                 "last_mqtt_error": _mqtt_error(
-                    edata["coordinators"].get(device_id), secrets
+                    data.coordinators[device_id], secrets
                 ),
-                "missed_polls": getattr(
-                    edata["coordinators"].get(device_id), "missed_polls", None
-                ),
-                "mqtt": _mqtt_link(edata["coordinators"].get(device_id)),
+                "missed_polls": data.coordinators[
+                    device_id
+                ].missed_polls,
+                "mqtt": _mqtt_link(data.coordinators[device_id]),
                 "guests": _coordinator(
-                    edata["guest_coordinators"].get(device_id), secrets
+                    data.guest_coordinators[device_id], secrets
                 ),
             }
-            for device_id, device in edata["devices"].items()
+            for device_id, device in data.devices.items()
         },
     }
 
 
 def _coordinator(
-    coordinator: DataUpdateCoordinator[Any] | None, secrets: list[str]
-) -> dict[str, Any] | None:
+    coordinator: DataUpdateCoordinator[Any], secrets: list[str]
+) -> dict[str, Any]:
     """Health and redacted data of one coordinator."""
-    if coordinator is None:
-        return None
     data = coordinator.data
     if isinstance(data, list):
         data = [asdict(item) for item in data]
@@ -83,17 +82,15 @@ def _coordinator(
     }
 
 
-def _mqtt_error(coordinator: Any, secrets: list[str]) -> str | None:
+def _mqtt_error(coordinator: MaveoDeviceCoordinator, secrets: list[str]) -> str | None:
     """Why the last MQTT poll failed; the coordinator keeps the entity offline."""
-    error = getattr(coordinator, "last_mqtt_error", None)
+    error = coordinator.last_mqtt_error
     return _scrub(error, secrets) if error else None
 
 
-def _mqtt_link(coordinator: Any) -> dict[str, Any] | None:
+def _mqtt_link(coordinator: MaveoDeviceCoordinator) -> dict[str, Any]:
     """State of the kept-open MQTT connection (#15)."""
-    link = getattr(coordinator, "link", None)
-    if link is None:
-        return None
+    link = coordinator.link
     return {
         "open": link.is_open,
         "connections_opened": link.connections,

@@ -129,6 +129,8 @@ class FakeMaveoApi:
     requests: list[dict[str, Any]] = field(default_factory=list)
     authorizations: list[str] = field(default_factory=list)
     fail_with: int | None = None
+    # Answers every command with this body, as a proxy or a captive portal does.
+    garbage: str | None = None
     empty_as_204: bool = False
     next_guest: int = 0
 
@@ -144,6 +146,12 @@ class FakeMaveoApi:
         if self.fail_with is not None:
             return web.Response(text="service unavailable", status=self.fail_with)
         command = payload["command"]
+        if self.garbage is not None:
+            return web.Response(
+                text=self.garbage, status=201 if command == "add_user" else 200
+            )
+        if command in ("edit", "set_device_name"):
+            return web.json_response({})
         if command == "list_device":
             return self._list(self.devices)
         if command == "status":

@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any, Literal
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from .config import Config
 
@@ -61,7 +62,11 @@ def refresh(refresh_token: str, config: Config) -> AuthResult:
     return _federate(tokens, tokens.get("RefreshToken") or refresh_token, config)
 
 
-def _initiate_auth(config: Config, flow: str, parameters: dict) -> dict:
+def _initiate_auth(
+    config: Config,
+    flow: Literal["USER_PASSWORD_AUTH", "REFRESH_TOKEN_AUTH"],
+    parameters: dict[str, str],
+) -> dict[str, Any]:
     cognito_idp = boto3.client(
         "cognito-idp",
         region_name=config.aws_region,
@@ -78,14 +83,16 @@ def _initiate_auth(config: Config, flow: str, parameters: dict) -> dict:
         error = e.response["Error"]
         cls = InvalidCredentials if error["Code"] in _REJECTED_CODES else AuthError
         raise cls(f"Login failed: {error['Message']}") from e
+    except BotoCoreError as e:  # Cognito was not reached
+        raise AuthError(f"Login failed: {e}") from e
 
     if "AuthenticationResult" not in response:
         raise AuthError(f"Unexpected challenge: {response.get('ChallengeName')}")
 
-    return response["AuthenticationResult"]
+    return dict(response["AuthenticationResult"])
 
 
-def _federate(tokens: dict, refresh_token: str, config: Config) -> AuthResult:
+def _federate(tokens: dict[str, Any], refresh_token: str, config: Config) -> AuthResult:
     """Exchange the ID token for federated AWS credentials."""
     id_token = tokens["IdToken"]
     cognito_identity = boto3.client(
@@ -113,6 +120,8 @@ def _federate(tokens: dict, refresh_token: str, config: Config) -> AuthResult:
         raise AuthError(
             f"Failed to get AWS credentials: {e.response['Error']['Message']}"
         ) from e
+    except BotoCoreError as e:
+        raise AuthError(f"Failed to get AWS credentials: {e}") from e
 
     creds = creds_resp["Credentials"]
     return AuthResult(

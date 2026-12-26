@@ -45,9 +45,7 @@ class MqttLink:
     """The MQTT connection of one stick, shared by its polls and commands."""
 
     def __init__(
-        self,
-        device_id: str,
-        on_message: Callable[[dict[str, Any]], None] | None = None,
+        self, device_id: str, on_message: Callable[[dict[str, Any]], None]
     ) -> None:
         self.device_id = device_id
         # Called with each JSON message the stick publishes between exchanges.
@@ -136,28 +134,27 @@ class MqttLink:
                 await asyncio.sleep(LISTEN_TIMEOUT)
                 continue
             async with self.lock:
-                if not self.is_open:
+                if self._iot is None or not self._iot.connected:
                     continue
                 iot = self._iot
+                pause = 0.0
                 try:
                     if loop.time() - last_ping >= PING_INTERVAL:
-                        await iot.send_ping()
                         last_ping = loop.time()
+                        await iot.send_ping()
                     pkt = await iot.receive(timeout=LISTEN_TIMEOUT)
                 except Exception as err:  # noqa: BLE001 - next exchange reconnects
                     _LOGGER.debug("Listening to %s failed: %s", self.device_id, err)
-                    continue
+                    pkt = None
+                    pause = LISTEN_TIMEOUT
             # Outside the lock: the callback may start an exchange.
-            if (
-                pkt is not None
-                and isinstance(d := pkt.get("json"), dict)
-                and self.on_message is not None
-            ):
+            message = pkt.get("json") if pkt else None
+            if isinstance(message, dict):
                 try:
-                    self.on_message(d)
+                    self.on_message(message)
                 except Exception:
                     _LOGGER.exception(
                         "Handling a message from %s failed", self.device_id
                     )
             # Let a waiting exchange take the lock before the next read.
-            await asyncio.sleep(0)
+            await asyncio.sleep(pause)

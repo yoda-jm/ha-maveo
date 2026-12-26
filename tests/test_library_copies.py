@@ -16,7 +16,12 @@ LIBRARY = ROOT / "maveo"
 INTEGRATION = ROOT / "custom_components" / "maveo"
 
 # The package __init__.py files differ on purpose.
-SHARED = sorted(p.name for p in LIBRARY.glob("*.py") if p.name != "__init__.py")
+# The command line tool alone uses the Firebase and MaveoPro clients.
+SHARED = sorted(
+    p.name
+    for p in LIBRARY.glob("*.py")
+    if p.name not in ("__init__.py", "firebase.py", "maveopro.py")
+)
 
 
 def test_every_library_file_is_in_the_integration() -> None:

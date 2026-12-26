@@ -24,6 +24,7 @@ def state(hass: HomeAssistant, entity_id: str) -> str:
     return current.state
 
 
+@pytest.mark.usefixtures("all_entities_enabled")
 async def test_entities_reflect_the_stick(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> None:
@@ -35,10 +36,10 @@ async def test_entities_reflect_the_stick(
     assert state(hass, "sensor.garage_time_to_close") == "5"
     assert state(hass, "sensor.garage_wifi_signal") == "-61"
     assert state(hass, "sensor.garage_buzzer") == "off"
-    assert state(hass, "sensor.garage_stick_type_guessed") == "Connect"
+    assert state(hass, "sensor.garage_stick_type_guessed") == "connect"
     assert state(hass, "sensor.garage_outdoor_temperature") == "12.34"
     assert state(hass, "sensor.garage_outdoor_humidity") == "56.0"
-    assert state(hass, "sensor.garage_indoor_sensor") == "not paired"
+    assert state(hass, "sensor.garage_indoor_sensor") == "not_paired"
     assert state(hass, "sensor.garage_indoor_temperature") == "unavailable"
 
     cover = hass.states.get("cover.garage_garage_door")
@@ -72,13 +73,14 @@ async def test_read_commands_only(
     assert not [c for c in stick.commands if "AtoS_g" in c or "AtoS_l" in c]
 
 
+@pytest.mark.usefixtures("all_entities_enabled")
 async def test_bluefi_stick_is_detected(
     hass: HomeAssistant, cloud: FakeMaveoApi, stick: FakeStick
 ) -> None:
     stick.bluefi = True
     await add_entry_via_flow(hass)
 
-    assert state(hass, "sensor.garage_stick_type_guessed") == "BlueFi"
+    assert state(hass, "sensor.garage_stick_type_guessed") == "bluefi"
     assert state(hass, "cover.garage_garage_door") == "closed"
 
 
@@ -111,7 +113,7 @@ async def test_guest_keys_become_sensors(
     await add_entry_via_flow(hass)
 
     guests = [
-        s for s in hass.states.async_all("sensor") if s.name.endswith("Guest: Pixel")
+        s for s in hass.states.async_all("sensor") if s.name.endswith("Guest Pixel")
     ]
     assert len(guests) == 1
     assert guests[0].attributes["rights"] == "restricted"
@@ -185,3 +187,19 @@ async def test_unload(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"), [("0", "off"), ("1", "on"), (0, "off"), (1, "on")]
+)
+async def test_buzzer_state_sent_as_a_string(
+    hass: HomeAssistant,
+    cloud: FakeMaveoApi,
+    stick: FakeStick,
+    reply: str | int,
+    expected: str,
+) -> None:
+    # A real stick sends "0" as a string (docs/iot-mqtt.md).
+    stick.replies["AtoS_buzzer_r"] = {"StoA_buzzer_r": reply}
+    await add_entry_via_flow(hass)
+    assert state(hass, "sensor.garage_buzzer") == expected

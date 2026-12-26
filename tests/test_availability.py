@@ -6,11 +6,13 @@ offline only after _MISSED_POLLS_BEFORE_OFFLINE polls in a row (#14).
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
 import pytest
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
@@ -38,6 +40,9 @@ def state(hass: HomeAssistant, entity_id: str) -> str:
     return current.state
 
 
+type Fault = Callable[[FakeStick], Awaitable[None]]
+
+
 async def _unreachable(stick: FakeStick) -> None:
     stick.reachable = False
     await stick.disconnect()
@@ -55,7 +60,7 @@ async def _silent(stick: FakeStick) -> None:
 
 @pytest.mark.parametrize("fault", [_unreachable, _refused, _silent])
 async def test_missed_polls_keep_last_state_then_go_offline(
-    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick, fault
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick, fault: Fault
 ) -> None:
     assert state(hass, COVER) == "closed"
 
@@ -131,8 +136,52 @@ async def test_unpaired_indoor_sensor_drops_its_readings(
     stick.ht_sensor = None
     await next_poll(hass)
 
-    assert state(hass, "sensor.garage_indoor_sensor") == "not paired"
+    assert state(hass, "sensor.garage_indoor_sensor") == "not_paired"
     assert state(hass, "sensor.garage_indoor_temperature") == "unavailable"
-    assert "temperature" not in hass.states.get(
-        "sensor.garage_indoor_sensor"
-    ).attributes
+    sensor = hass.states.get("sensor.garage_indoor_sensor")
+    assert sensor is not None
+    assert "temperature" not in sensor.attributes
+
+
+@pytest.mark.parametrize("fault", [_unreachable, _silent])
+async def test_outage_is_logged_once_each_way(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    stick: FakeStick,
+    caplog: pytest.LogCaptureFixture,
+    fault: Fault,
+) -> None:
+    """Adapted from Mark Wallsgrove's fork, which logs changes only."""
+    status = stick.replies["AtoS_s"]
+    caplog.clear()
+    await fault(stick)
+    for _ in range(_MISSED_POLLS_BEFORE_OFFLINE + 3):
+        await next_poll(hass)
+    stick.reachable = True
+    stick.replies["AtoS_s"] = status
+    for _ in range(2):
+        await next_poll(hass)
+
+    messages = [
+        (r.levelname, r.getMessage())
+        for r in caplog.records
+        if r.name.startswith("custom_components.maveo") and r.levelname != "DEBUG"
+    ]
+    assert [level for level, _ in messages] == ["WARNING", "INFO"], messages
+    assert "does not answer" in messages[0][1]
+    assert "answers again" in messages[1][1]
+
+
+async def test_device_page_shows_firmware_and_serial(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    def details() -> tuple[str | None, str | None]:
+        (device,) = dr.async_entries_for_config_entry(
+            dr.async_get(hass), entry.entry_id
+        )
+        return device.sw_version, device.serial_number
+
+    assert details() == ("1.2.0", "SN0001")
+    stick.replies["AtoS_v"] = {"StoA_v": "1.3.0"}
+    await next_poll(hass)
+    assert details() == ("1.3.0", "SN0001")

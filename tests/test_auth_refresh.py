@@ -16,10 +16,13 @@ import pytest
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-from custom_components.maveo import coordinator as maveo_coordinator
+from custom_components.maveo import session as maveo_session
+from custom_components.maveo.auth import AuthError, authenticate
+from custom_components.maveo.auth import refresh as refresh_credentials
 from custom_components.maveo.const import DEVICE_POLL_INTERVAL, DOMAIN
 
 from .conftest import add_entry_via_flow
@@ -39,19 +42,17 @@ class CognitoCalls:
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch) -> CognitoCalls:
     recorded = CognitoCalls()
-    real_login = maveo_coordinator.authenticate
-    real_refresh = maveo_coordinator.refresh
 
     def login(email: str, password: str, config: Any) -> Any:
         recorded.logins.append(email)
-        return real_login(email, password, config)
+        return authenticate(email, password, config)
 
     def refresh(refresh_token: str, config: Any) -> Any:
         recorded.refreshes.append(refresh_token)
-        return real_refresh(refresh_token, config)
+        return refresh_credentials(refresh_token, config)
 
-    monkeypatch.setattr(maveo_coordinator, "authenticate", login)
-    monkeypatch.setattr(maveo_coordinator, "refresh", refresh)
+    monkeypatch.setattr(maveo_session, "authenticate", login)
+    monkeypatch.setattr(maveo_session, "refresh", refresh)
     return recorded
 
 
@@ -72,17 +73,24 @@ async def two_stick_entry(
     return entry
 
 
+def revoke_refresh_token(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "refresh_token": "revoked-refresh-token"}
+    )
+
+
 def expire_soon(hass: HomeAssistant, entry: ConfigEntry) -> Any:
     """Five minutes left: under the 10-minute margin, so the next poll renews."""
-    auth = hass.data[DOMAIN][entry.entry_id]["auth"]
+    auth = entry.runtime_data.session.auth
     auth.expiration = datetime.now(UTC) + timedelta(minutes=5)
     return auth
 
 
 def doors(hass: HomeAssistant) -> list[str]:
     return [
-        hass.states.get(entity_id).state
+        door.state
         for entity_id in ("cover.garage_garage_door", "cover.carport_garage_door")
+        if (door := hass.states.get(entity_id)) is not None
     ]
 
 
@@ -112,7 +120,7 @@ async def test_expiring_credentials_use_the_refresh_token_once(
     # Both coordinators poll on the same tick; one renews, without the password.
     assert calls.refreshes == [old_auth.refresh_token]
     assert calls.logins == []
-    new_auth = hass.data[DOMAIN][two_stick_entry.entry_id]["auth"]
+    new_auth = two_stick_entry.runtime_data.session.auth
     assert new_auth is not old_auth
     assert new_auth.refresh_token == old_auth.refresh_token
     assert doors(hass) == ["closed", "closed"]
@@ -121,14 +129,59 @@ async def test_expiring_credentials_use_the_refresh_token_once(
 async def test_rejected_refresh_token_falls_back_to_the_password(
     hass: HomeAssistant, two_stick_entry: ConfigEntry, calls: CognitoCalls
 ) -> None:
-    expire_soon(hass, two_stick_entry).refresh_token = "revoked-refresh-token"
+    expire_soon(hass, two_stick_entry)
+    revoke_refresh_token(hass, two_stick_entry)
 
     await next_poll(hass)
 
     assert calls.refreshes == ["revoked-refresh-token"]
     assert calls.logins == [EMAIL]
+    assert two_stick_entry.data["refresh_token"] not in ("", "revoked-refresh-token")
     assert doors(hass) == ["closed", "closed"]
     assert not reauth_flows(hass)
+
+
+async def test_restart_does_not_send_the_password(
+    hass: HomeAssistant, two_stick_entry: ConfigEntry, calls: CognitoCalls
+) -> None:
+    token = two_stick_entry.data["refresh_token"]
+    assert await hass.config_entries.async_reload(two_stick_entry.entry_id)
+    assert calls == CognitoCalls(refreshes=[token])
+
+
+async def test_entry_made_before_the_token_was_stored_gets_one(
+    hass: HomeAssistant, two_stick_entry: ConfigEntry, calls: CognitoCalls
+) -> None:
+    data = dict(two_stick_entry.data)
+    del data["refresh_token"]
+    hass.config_entries.async_update_entry(two_stick_entry, data=data)
+
+    assert await hass.config_entries.async_reload(two_stick_entry.entry_id)
+    assert calls == CognitoCalls(logins=[EMAIL])
+    assert two_stick_entry.data["refresh_token"]
+
+
+async def test_command_with_a_rejected_password_starts_reauth(
+    hass: HomeAssistant,
+    two_stick_entry: ConfigEntry,
+    cognito: CognitoPool,
+    stick: FakeStick,
+) -> None:
+    expire_soon(hass, two_stick_entry)
+    revoke_refresh_token(hass, two_stick_entry)
+    cognito.set_password(EMAIL, NEW_PASSWORD)
+    stick.commands.clear()
+
+    with pytest.raises(HomeAssistantError, match="rejected the stored password"):
+        await hass.services.async_call(
+            "cover",
+            "open_cover",
+            {"entity_id": "cover.garage_garage_door"},
+            blocking=True,
+        )
+    assert stick.commands == []
+    await hass.async_block_till_done()
+    assert len(reauth_flows(hass)) == 1
 
 
 async def test_changed_password_starts_reauth(
@@ -137,7 +190,8 @@ async def test_changed_password_starts_reauth(
     cognito: CognitoPool,
     calls: CognitoCalls,
 ) -> None:
-    expire_soon(hass, two_stick_entry).refresh_token = "revoked-refresh-token"
+    expire_soon(hass, two_stick_entry)
+    revoke_refresh_token(hass, two_stick_entry)
     cognito.set_password(EMAIL, NEW_PASSWORD)
 
     await next_poll(hass)
@@ -170,9 +224,34 @@ async def test_changed_password_at_startup_starts_reauth(
     hass: HomeAssistant, entry: ConfigEntry, cognito: CognitoPool
 ) -> None:
     cognito.set_password(EMAIL, NEW_PASSWORD)
+    revoke_refresh_token(hass, entry)
 
     assert not await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert len(reauth_flows(hass)) == 1
+
+
+@pytest.mark.parametrize(("minutes_left", "works"), [(5, True), (-1, False)])
+async def test_cognito_outage_matters_only_once_the_credentials_expired(
+    hass: HomeAssistant,
+    two_stick_entry: ConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    minutes_left: int,
+    works: bool,
+) -> None:
+    def down(*_: object) -> None:
+        raise AuthError("Cognito is down")
+
+    monkeypatch.setattr(maveo_session, "refresh", down)
+    session = two_stick_entry.runtime_data.session
+    session.auth.expiration = datetime.now(UTC) + timedelta(minutes=minutes_left)
+
+    if works:
+        await session.async_ensure_valid_for_action()
+        await next_poll(hass)
+        assert doors(hass) == ["closed", "closed"]
+    else:
+        with pytest.raises(HomeAssistantError, match="Cognito is down"):
+            await session.async_ensure_valid_for_action()

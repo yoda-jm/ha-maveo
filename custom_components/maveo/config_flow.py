@@ -1,18 +1,22 @@
 """Config flow for the Maveo integration."""
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
-from homeassistant import config_entries
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 
-from .auth import AuthError, authenticate
+from .auth import AuthError, InvalidCredentials, authenticate
 from .config import Region, get_config
-from .const import DOMAIN
+from .const import CONF_REFRESH_TOKEN, DOMAIN
 
-STEP_USER_SCHEMA = vol.Schema(
+_LOGGER = logging.getLogger(__name__)
+
+# Home Assistant 2026.10 types its schemas with voluptuous' successor, which the
+# oldest version supported here does not have: hence Any.
+STEP_USER_SCHEMA: Any = vol.Schema(
     {
         vol.Required("email"): str,
         vol.Required("password"): str,
@@ -20,36 +24,36 @@ STEP_USER_SCHEMA = vol.Schema(
     }
 )
 
-STEP_REAUTH_SCHEMA = vol.Schema({vol.Required("password"): str})
+def _reconfigure_schema(region: str) -> Any:
+    return vol.Schema(
+        {
+            vol.Required("password"): str,
+            vol.Required("region", default=region): vol.In(["EU", "US"]),
+        }
+    )
 
 
-class MaveoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+STEP_REAUTH_SCHEMA: Any = vol.Schema({vol.Required("password"): str})
+
+
+class MaveoConfigFlow(ConfigFlow, domain=DOMAIN):
     """Config flow for Maveo."""
 
     VERSION = 1
 
-    async def async_step_user(self, user_input: dict | None = None) -> FlowResult:
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            try:
-                config = get_config(Region(user_input["region"]))
-                await self.hass.async_add_executor_job(
-                    authenticate,
-                    user_input["email"],
-                    user_input["password"],
-                    config,
-                )
-            except AuthError:
-                errors["base"] = "invalid_auth"
-            except Exception:  # noqa: BLE001
-                errors["base"] = "cannot_connect"
-            else:
-                await self.async_set_unique_id(user_input["email"].lower())
-                self._abort_if_unique_id_configured()
+            await self.async_set_unique_id(user_input["email"].lower())
+            self._abort_if_unique_id_configured()
+            token, errors = await self._async_sign_in(
+                user_input["email"], user_input["password"], user_input["region"]
+            )
+            if not errors:
                 return self.async_create_entry(
                     title=user_input["email"],
-                    data=user_input,
+                    data={**user_input, CONF_REFRESH_TOKEN: token},
                 )
 
         return self.async_show_form(
@@ -60,32 +64,26 @@ class MaveoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Start when Cognito rejects the stored password."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
-        self, user_input: dict | None = None
-    ) -> FlowResult:
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Ask for the new password of the same account."""
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            try:
-                await self.hass.async_add_executor_job(
-                    authenticate,
-                    entry.data["email"],
-                    user_input["password"],
-                    get_config(Region(entry.data.get("region", "EU"))),
-                )
-            except AuthError:
-                errors["base"] = "invalid_auth"
-            except Exception:  # noqa: BLE001
-                errors["base"] = "cannot_connect"
-            else:
+            token, errors = await self._async_sign_in(
+                entry.data["email"],
+                user_input["password"],
+                entry.data.get("region", "EU"),
+            )
+            if not errors:
                 return self.async_update_reload_and_abort(
-                    entry, data_updates={"password": user_input["password"]}
+                    entry, data_updates={**user_input, CONF_REFRESH_TOKEN: token}
                 )
 
         return self.async_show_form(
@@ -94,3 +92,43 @@ class MaveoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             description_placeholders={"email": entry.data["email"]},
             errors=errors,
         )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the password or the region of the same account."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            token, errors = await self._async_sign_in(
+                entry.data["email"], user_input["password"], user_input["region"]
+            )
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={**user_input, CONF_REFRESH_TOKEN: token}
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=_reconfigure_schema(entry.data.get("region", "EU")),
+            description_placeholders={"email": entry.data["email"]},
+            errors=errors,
+        )
+
+    async def _async_sign_in(
+        self, email: str, password: str, region: str
+    ) -> tuple[str | None, dict[str, str]]:
+        """Sign in; return the refresh token, or None and the form errors."""
+        try:
+            auth = await self.hass.async_add_executor_job(
+                authenticate, email, password, get_config(Region(region))
+            )
+        except InvalidCredentials:
+            return None, {"base": "invalid_auth"}
+        except AuthError:
+            return None, {"base": "cannot_connect"}
+        except Exception:
+            _LOGGER.exception("Unexpected error while signing in to Maveo")
+            return None, {"base": "unknown"}
+        return auth.refresh_token, {}

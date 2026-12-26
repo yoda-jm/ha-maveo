@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from homeassistant.config_entries import ConfigEntry
@@ -19,7 +20,8 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.maveo import coordinator as maveo_coordinator
 from custom_components.maveo import mqtt_link
-from custom_components.maveo.const import DEVICE_POLL_INTERVAL, DOMAIN
+from custom_components.maveo.const import DEVICE_POLL_INTERVAL, DOOR_POLL_INTERVAL
+from custom_components.maveo.coordinator import MaveoDeviceCoordinator
 
 from .fakes import DEVICE_ID, FakeStick
 
@@ -33,8 +35,9 @@ async def next_poll(hass: HomeAssistant) -> None:
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
-def coordinator(hass: HomeAssistant, entry: ConfigEntry):
-    return hass.data[DOMAIN][entry.entry_id]["coordinators"][DEVICE_ID]
+def coordinator(hass: HomeAssistant, entry: ConfigEntry) -> MaveoDeviceCoordinator:
+    found: MaveoDeviceCoordinator = entry.runtime_data.coordinators[DEVICE_ID]
+    return found
 
 
 def state(hass: HomeAssistant, entity_id: str) -> str:
@@ -126,6 +129,48 @@ async def test_pushed_state_brings_the_device_back_online(
     assert coordinator(hass, entry).missed_polls == 0
 
 
+async def test_door_moved_by_its_wall_button_is_followed(
+    hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
+) -> None:
+    """The first message starts the quick polls, in case the last gets lost."""
+    coord = coordinator(hass, entry)
+    await stick.publish({"StoA_s": 1})
+    await wait_for_state(hass, COVER, "opening")
+    assert coord.update_interval == timedelta(seconds=DOOR_POLL_INTERVAL)
+
+    await stick.publish({"StoA_s": 3})
+    await wait_for_state(hass, COVER, "open")
+    assert coord.update_interval == timedelta(seconds=DEVICE_POLL_INTERVAL)
+
+
+async def test_messages_that_change_nothing(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    stick: FakeStick,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coord = coordinator(hass, entry)
+    data = coord.data
+    await stick.publish({"state": 9})
+    await stick.publish({"StoA_l_r": 1})
+    await asyncio.sleep(0.1)
+    assert coord.data is data
+
+    def broken(_: object) -> None:
+        raise RuntimeError("bug")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(coord.link, "on_message", broken)
+        await stick.publish({"StoA_s": 3})
+        await asyncio.sleep(0.1)
+    assert "Handling a message from 1001 failed" in caplog.text
+
+    # The link still listens.
+    await stick.publish({"StoA_s": 3})
+    await wait_for_state(hass, COVER, "open")
+
+
 async def test_reconnects_after_the_broker_closes(
     hass: HomeAssistant, entry: ConfigEntry, stick: FakeStick
 ) -> None:
@@ -171,7 +216,7 @@ async def test_new_connection_waits_for_the_stick(
     status = stick.replies.pop("AtoS_s")
     asked = 0
 
-    def answer_third_time(command: dict) -> list[dict]:
+    def answer_third_time(command: dict[str, Any]) -> list[dict[str, Any]]:
         nonlocal asked
         if "AtoS_s" in command:
             asked += 1

@@ -3,19 +3,29 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
-from .auth import AuthResult, InvalidCredentials, authenticate, refresh
-from .client import MaveoClient
-from .const import DEVICE_POLL_INTERVAL, DOMAIN
-from .iot import Command, MaveoIoTClient
+from .auth import AuthResult
+from .client import APIError
+from .config import Config
+from .const import (
+    ACCOUNT_POLL_INTERVAL,
+    DEVICE_POLL_INTERVAL,
+    DOMAIN,
+    DOOR_POLL_INTERVAL,
+)
+from .data import MaveoConfigEntry
+from .door import MAX_TRAVEL, Direction, Move
+from .errors import translated
+from .iot import DOOR_CLOSING, DOOR_OPENING, Command, MaveoIoTClient
 from .mqtt_link import MqttLink
 
 _LOGGER = logging.getLogger(__name__)
@@ -54,6 +64,18 @@ _DRAIN_TIMEOUT = 0.05
 # Polls in a row without a door status before the device shows offline.
 # Until then the last known values are kept (#14).
 _MISSED_POLLS_BEFORE_OFFLINE = 3
+
+# Time left to the stick to act on a command before reading its state.
+_AFTER_COMMAND_DELAY = 2.0
+
+_POLL = timedelta(seconds=DEVICE_POLL_INTERVAL)
+_DOOR_POLL = timedelta(seconds=DOOR_POLL_INTERVAL)
+# How long to look for the door to start moving after a command.
+_MOVE_START_WINDOW = timedelta(seconds=20)
+_MOVES = {
+    Command.GARAGE_OPEN["AtoS_g"]: (Direction.OPEN, DOOR_OPENING),
+    Command.GARAGE_CLOSE["AtoS_g"]: (Direction.CLOSE, DOOR_CLOSING),
+}
 
 # Readings of the indoor sensor, dropped when the sensor is no longer paired.
 _HT_READINGS = (
@@ -101,95 +123,36 @@ _EMPTY: dict[str, Any] = {
 class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinator for a single Maveo device — MQTT burst-poll."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, device_id: str) -> None:
+    def __init__(self, hass: HomeAssistant, entry: MaveoConfigEntry, device_id: str) -> None:
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=f"Maveo device {device_id}",
-            update_interval=timedelta(seconds=DEVICE_POLL_INTERVAL),
+            update_interval=_POLL,
         )
-        self._entry = entry
+        self._session = entry.runtime_data.session
         self.device_id = device_id
         # Why the last MQTT poll failed, if it did; shown in diagnostics.
         self.last_mqtt_error: str | None = None
         # Polls in a row that got no door status.
         self.missed_polls = 0
+        # The last open or close command, to time the door.
+        self.last_move: Move | None = None
+        # Until when only the door position is polled, every _DOOR_POLL.
+        self._door_poll_until: datetime | None = None
+        self._door_moving = False
         # The MQTT connection, kept open between polls and shared with commands.
         self.link = MqttLink(device_id, self._on_stick_message)
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
-    def _edata(self) -> dict:
-        return self.hass.data[DOMAIN][self._entry.entry_id]
-
-    @staticmethod
-    def _needs_refresh(auth: AuthResult) -> bool:
-        expiry = auth.expiration
-        if not expiry.tzinfo:
-            expiry = expiry.replace(tzinfo=UTC)
-        return expiry < datetime.now(UTC) + timedelta(minutes=10)
-
-    async def _refresh_auth_if_needed(self) -> None:
-        edata = self._edata()
-        if not self._needs_refresh(edata["auth"]):
-            return
-
-        # The coordinators of one account share its login. Without the lock,
-        # several of them notice the expiry on the same poll tick and each
-        # runs a full Cognito login concurrently (#7).
-        async with edata["auth_lock"]:
-            # Another coordinator may have refreshed while this one waited.
-            if not self._needs_refresh(edata["auth"]):
-                return
-            new_auth = await self._renew(edata)
-            edata["auth"] = new_auth
-            edata["client"] = MaveoClient(new_auth, edata["config"])
-
-    async def _renew(self, edata: dict) -> AuthResult:
-        """Renew with the refresh token; sign in with the password if rejected.
-
-        Raises ConfigEntryAuthFailed, which starts Home Assistant's reauth
-        flow, only when the password itself is rejected.
-        """
-        refresh_token = edata["auth"].refresh_token
-        if refresh_token:
-            _LOGGER.debug("Refreshing Maveo AWS credentials with the refresh token")
-            try:
-                return await self.hass.async_add_executor_job(
-                    refresh, refresh_token, edata["config"]
-                )
-            except InvalidCredentials as err:
-                _LOGGER.info("Maveo refresh token rejected (%s); signing in again", err)
-
-        # Don't retry a password Cognito already rejected: each coordinator
-        # would try it again, which can lock the account.
-        if edata.get("password_rejected"):
-            raise ConfigEntryAuthFailed("Maveo password rejected")
-
-        _LOGGER.debug("Signing in to Maveo with the password")
-        try:
-            return await self.hass.async_add_executor_job(
-                authenticate, edata["email"], edata["password"], edata["config"]
-            )
-        except InvalidCredentials as err:
-            edata["password_rejected"] = True
-            raise ConfigEntryAuthFailed(f"Maveo password rejected: {err}") from err
 
     # ------------------------------------------------------------------
     # DataUpdateCoordinator
     # ------------------------------------------------------------------
 
     async def _async_update_data(self) -> dict[str, Any]:
-        try:
-            await self._refresh_auth_if_needed()
-        except ConfigEntryAuthFailed:
-            raise
-        except Exception as err:
-            raise UpdateFailed(f"Auth refresh failed: {err}") from err
+        await self._session.async_ensure_valid_for_update()
 
-        edata = self._edata()
+        door_only = self.data is not None and self.update_interval == _DOOR_POLL
 
         # The cloud "status" endpoint reports the last AWS IoT lifecycle event
         # (e.g. SERVER_INITIATED_DISCONNECT) and can claim the device is
@@ -197,16 +160,37 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # we probe the device directly and treat a real MQTT response as online.
         fresh: dict[str, Any] = {}
         try:
-            fresh = await self._fetch_mqtt_state(edata["auth"], edata["config"])
+            fresh = await self._fetch_mqtt_state(
+                self._session.auth, self._session.config, door_only
+            )
         except Exception as err:  # noqa: BLE001 - device shows offline, poll continues
-            _LOGGER.warning(
+            _LOGGER.debug(
                 "MQTT state fetch failed for %s: %s", self.device_id, err
             )
             self.last_mqtt_error = f"{type(err).__name__}: {err}"
         else:
             self.last_mqtt_error = None
 
+        self._set_poll_interval(fresh.get("door_position"))
+        if door_only and fresh.get("door_position") is None:
+            # Back to the normal polls, which count the missed ones.
+            return self.data
         return self._merge(fresh)
+
+    def _set_poll_interval(self, position: int | None) -> None:
+        """Poll the door quickly while it moves, or is about to."""
+        now = dt_util.utcnow()
+        moving = position in (DOOR_OPENING, DOOR_CLOSING)
+        if position is None:
+            self._door_poll_until = None
+        elif moving and not self._door_moving:
+            # Bounded, in case the stick keeps reporting a door in motion.
+            self._door_poll_until = now + MAX_TRAVEL
+        elif self._door_moving and not moving:
+            self._door_poll_until = None
+        self._door_moving = moving
+        quick = self._door_poll_until is not None and now < self._door_poll_until
+        self.update_interval = _DOOR_POLL if quick else _POLL
 
     def _merge(self, fresh: dict[str, Any]) -> dict[str, Any]:
         """Lay this poll's values over the last known ones.
@@ -240,47 +224,69 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.device_id,
                     self.missed_polls,
                 )
+        self._log_change(result["online"])
         return result
 
     @callback
-    def _on_stick_message(self, d: dict[str, Any]) -> None:
+    def _on_stick_message(self, message: dict[str, Any]) -> None:
         """Apply a state the stick published on its own, between polls.
 
         The stick sends StoA_s at each change of door state and StoA_l_r when
         the light changes, so a door's end state shows when it is reached,
-        not at the next poll (#14). The poll schedule is left as it is.
+        not at the next poll (#14).
         """
         fresh: dict[str, Any] = {}
-        _store_reply(d, fresh)
-        if not fresh or self.data is None:
+        _store_reply(message, fresh)
+        if not fresh or not self.data:
             return
-        result = dict(self.data)
-        result.update(fresh)
+        interval = self.update_interval
         if fresh.get("door_position") is not None:
-            # The stick is talking: it is online.
-            self.missed_polls = 0
-            result["online"] = True
-        if result != self.data:
-            _LOGGER.debug("State pushed by %s: %s", self.device_id, fresh)
+            self._set_poll_interval(fresh["door_position"])
+            result = self._merge(fresh)
+        else:
+            result = {**self.data, **fresh}
+        if self.update_interval != interval:
+            # A door that moves is polled quickly, in case a message gets lost.
+            self.async_set_updated_data(result)
+        elif result != self.data:
+            # The next poll stays when it was due.
             self.data = result
             self.async_update_listeners()
 
-    async def _fetch_mqtt_state(self, auth: AuthResult, config) -> dict[str, Any]:
+    def _log_change(self, online: bool) -> None:
+        """Log once when the stick stops answering, and once when it is back."""
+        was_online = self.data["online"] if self.data else None
+        if online and was_online is False:
+            _LOGGER.info("Maveo stick %s answers again", self.device_id)
+        elif not online and was_online is not False:
+            _LOGGER.warning(
+                "Maveo stick %s does not answer: %s",
+                self.device_id,
+                self.last_mqtt_error or "no reply to the status request",
+            )
+
+    async def _fetch_mqtt_state(
+        self, auth: AuthResult, config: Config, door_only: bool
+    ) -> dict[str, Any]:
         async with self.link.lock:
             iot, new = await self.link.acquire(auth, config)
             try:
-                return await self._poll(iot, new)
+                return await self._poll(iot, new, door_only)
             except Exception:
                 await self.link.drop()
                 raise
 
-    async def _poll(self, iot: MaveoIoTClient, new: bool) -> dict[str, Any]:
+    async def _poll(
+        self, iot: MaveoIoTClient, new: bool, door_only: bool
+    ) -> dict[str, Any]:
         updates: dict[str, Any] = {}
         await _drain(iot, updates)
         await _read_status(iot, updates, patient=new)
         if "is_bluefi" not in updates:
             # No door status: the stick is not answering. Don't wait
             # 3 s more for each read; the last known values are kept.
+            return updates
+        if door_only:
             return updates
 
         for cmd, reply_key in _READ_COMMANDS:
@@ -318,38 +324,116 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Command helper
     # ------------------------------------------------------------------
 
-    async def async_send_command(self, command: dict) -> None:
+    async def async_send_command(self, command: Mapping[str, Any]) -> None:
         """Send an IoT command then schedule a coordinator refresh."""
-        edata = self._edata()
+        await self._session.async_ensure_valid_for_action()
         async with self.link.lock:
-            iot, new = await self.link.acquire(edata["auth"], edata["config"])
             try:
+                iot, new = await self.link.acquire(
+                    self._session.auth, self._session.config
+                )
                 if new:
                     # The stick may not hear a new connection for about 20 s
                     # (#15): wait until it answers before sending.
                     status: dict[str, Any] = {}
                     await _read_status(iot, status, patient=True)
                     if "is_bluefi" not in status:
-                        raise HomeAssistantError(
-                            f"Maveo stick {self.device_id} is not answering; "
-                            "command not sent"
+                        raise translated(
+                            HomeAssistantError, "stick_silent", device_id=self.device_id
                         )
                 await iot.send(command)
             except HomeAssistantError:
                 raise
             except Exception as err:
                 await self.link.drop()
-                raise HomeAssistantError(
-                    f"Command to Maveo stick {self.device_id} failed: {err}"
+                raise translated(
+                    HomeAssistantError, "command_failed", err, device_id=self.device_id
                 ) from err
 
-        await asyncio.sleep(2)
-        await self.async_request_refresh()
+        if "AtoS_g" not in command:
+            await asyncio.sleep(_AFTER_COMMAND_DELAY)
+            self.update_interval = _POLL  # read everything, not only the door
+            await self.async_request_refresh()
+            return
+
+        self._door_command_sent(command["AtoS_g"])
+        await asyncio.sleep(_AFTER_COMMAND_DELAY)
+        # Not async_request_refresh: it can wait 10 s after a recent command.
+        await self.async_refresh()
+
+    def _door_command_sent(self, value: int) -> None:
+        now = dt_util.utcnow()
+        if value in _MOVES:
+            direction, moving = _MOVES[value]
+            # A second press while the door moves must not restart the clock.
+            if self.data["door_position"] != moving:
+                self.last_move = Move(direction, now)
+        if value != Command.GARAGE_STOP["AtoS_g"]:
+            self._door_poll_until = now + _MOVE_START_WINDOW
+            self._door_moving = False
+            self.update_interval = _DOOR_POLL
 
     async def async_shutdown(self) -> None:
         """Close the MQTT connection when the entry unloads."""
         await super().async_shutdown()
         await self.link.close()
+
+
+class MaveoAccountCoordinator(DataUpdateCoordinator[set[str]]):
+    """The ids of the account's sticks; reloads the entry when they change.
+
+    A new stick then gets its entities without a restart. A stick must be
+    missing from two polls in a row: one bad reply must not unload a door.
+    Its device is deleted then.
+    """
+
+    def __init__(
+        self, hass: HomeAssistant, entry: MaveoConfigEntry, device_ids: set[str]
+    ) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name="Maveo account",
+            update_interval=timedelta(seconds=ACCOUNT_POLL_INTERVAL),
+        )
+        self._entry = entry
+        self._session = entry.runtime_data.session
+        self._loaded = device_ids
+        self._missing: set[str] = set()
+        self.data = device_ids
+
+    async def _async_update_data(self) -> set[str]:
+        await self._session.async_ensure_valid_for_update()
+        try:
+            devices = await self.hass.async_add_executor_job(
+                self._session.client.list_devices
+            )
+        except APIError as err:
+            raise translated(UpdateFailed, "cloud_unreachable", err) from err
+
+        current = {d.id for d in devices}
+        missing = self._loaded - current
+        added = current - self._loaded
+        gone = missing & self._missing
+        self._missing = missing
+        if added or gone:
+            _LOGGER.info(
+                "The sticks of the Maveo account changed (added: %s, removed: %s); "
+                "reloading",
+                sorted(added),
+                sorted(gone),
+            )
+            registry = dr.async_get(self.hass)
+            for device in dr.async_entries_for_config_entry(
+                registry, self._entry.entry_id
+            ):
+                if any((DOMAIN, stick) in device.identifiers for stick in gone):
+                    registry.async_update_device(
+                        device.id, remove_config_entry_id=self._entry.entry_id
+                    )
+            self.hass.config_entries.async_schedule_reload(self._entry.entry_id)
+        return current
 
 
 async def _drain(iot: MaveoIoTClient, updates: dict[str, Any]) -> None:
@@ -407,7 +491,7 @@ def _raise_if_closed(iot: MaveoIoTClient) -> None:
 
 async def _request(
     iot: MaveoIoTClient,
-    command: dict,
+    command: dict[str, Any],
     reply_key: str,
     updates: dict[str, Any],
     match: Callable[[dict[str, Any]], bool] | None = None,
@@ -451,7 +535,8 @@ def _store_reply(d: dict[str, Any], updates: dict[str, Any]) -> None:
     if "StoA_ttc_r" in d:
         updates["ttc_minutes"] = d["StoA_ttc_r"]
     if d.get("StoA_buzzer_r") is not None:
-        updates["buzzer_on"] = bool(d["StoA_buzzer_r"])
+        # Sent as a string: bool("0") would be True.
+        updates["buzzer_on"] = str(d["StoA_buzzer_r"]) != "0"
     if d.get("StoA_gps") == 0 and d.get("lat") is not None:
         updates["gps_lat"] = d["lat"]
         updates["gps_lng"] = d.get("lng")
@@ -465,16 +550,19 @@ def _store_reply(d: dict[str, Any], updates: dict[str, Any]) -> None:
         updates["ime_open"] = bool(d.get("open"))
         updates["ime_close"] = bool(d.get("close"))
     if d.get("StoA_weather") == 0:
-        if (temp := d.get("temperature")) is not None:
-            updates["weather_temperature"] = temp / 100.0
-        if (hum := d.get("humidity")) is not None:
-            updates["weather_humidity"] = hum / 100.0
+        updates["weather_temperature"] = _hundredths(d.get("temperature"))
+        updates["weather_humidity"] = _hundredths(d.get("humidity"))
+
+
+def _hundredths(value: object) -> float | None:
+    """A reading sent in hundredths; None when the stick sent no number."""
+    return value / 100.0 if isinstance(value, int | float) else None
 
 
 def _store_ht_sensor(d: dict[str, Any], updates: dict[str, Any]) -> None:
     """Store the indoor sensor readings and metadata of a SENSOR_FULL reply."""
-    updates["ht_temperature"] = d["temperature_val"] / 100.0
-    updates["ht_humidity"] = d["humidity_val"] / 100.0
+    updates["ht_temperature"] = _hundredths(d.get("temperature_val"))
+    updates["ht_humidity"] = _hundredths(d.get("humidity_val"))
     updates["ht_battery"] = d.get("battery_val")
     updates["ht_last_update"] = d.get("last_update")
     updates["ht_name"] = d.get("name") or None
