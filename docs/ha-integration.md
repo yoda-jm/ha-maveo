@@ -11,7 +11,7 @@ ha-maveo/
 │       ├── const.py                       ← constants, platform list
 │       ├── __init__.py                    ← setup / unload entry
 │       ├── config_flow.py                 ← UI setup: email / password / region
-│       ├── coordinator.py                 ← device state via MQTT burst-poll (30 s)
+│       ├── coordinator.py                 ← device state: pushed by the stick, and MQTT burst-poll (30 s)
 │       ├── guest_coordinator.py           ← guest list via REST poll (60 s)
 │       ├── cover.py                       ← garage door (open / close / stop)
 │       ├── light.py                       ← garage light (on / off)
@@ -94,6 +94,13 @@ One MQTT connection per stick is kept open (`mqtt_link.py`) and shared by
 polls and commands, under a lock so they never run at the same time. A
 connection the broker closes is reopened at the next exchange, and a PINGREQ
 is sent every 20 s between exchanges.
+
+Between exchanges the connection is read continuously. The stick publishes
+each change of door state (`StoA_s`) and of the light (`StoA_l_r`) on its
+own, so the cover shows `opening`, then `open`, as they happen instead of at
+the next poll (#14). A pushed door state also brings an offline device back
+online. Each read holds the lock for at most 0.5 s, so a poll or a command
+waits no longer than that.
 
 Measured on a real stick (17 December 2026, integration disabled): the
 stick answered each new connection within 1 s. Connections closed after

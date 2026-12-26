@@ -179,18 +179,19 @@ async def test_other_packets_are_skipped(
             await ws.send(b"\xd0\x00")
             await ws.send(iot._mqtt_publish_packet(f"{DEVICE_ID}/rsp", b"[1]"))
 
-    client = entry.runtime_data.coordinators[DEVICE_ID].link._iot
+    link = entry.runtime_data.coordinators[DEVICE_ID].link
     updates: dict[str, Any] = {}
-    await noise()
-    await maveo_coordinator._drain(client, updates)
-    assert updates == {}
-    await noise()
-    await maveo_coordinator._read_status(client, updates, patient=False)
-    assert updates == {"door_position": 4, "is_bluefi": False}
-    await noise()
-    reply = await maveo_coordinator._request(
-        client, Command.VERSION, "StoA_v", updates
-    )
+    async with link.lock:
+        await noise()
+        await maveo_coordinator._drain(link._iot, updates)
+        assert updates == {}
+        await noise()
+        await maveo_coordinator._read_status(link._iot, updates, patient=False)
+        assert updates == {"door_position": 4, "is_bluefi": False}
+        await noise()
+        reply = await maveo_coordinator._request(
+            link._iot, Command.VERSION, "StoA_v", updates
+        )
     assert reply == {"StoA_v": "1.2.0"}
 
 
@@ -292,14 +293,15 @@ async def test_text_frame_is_ignored_and_a_closed_connection_stays_closed(
     link = entry.runtime_data.coordinators[DEVICE_ID].link
     client = link._iot
     assert client is not None
-    for ws in stick.connections:
-        await ws.send("not MQTT")
-    assert await client.ping()
+    async with link.lock:  # or the link reads the replies first
+        for ws in stick.connections:
+            await ws.send("not MQTT")
+        assert await client.ping()
 
-    await stick.disconnect()
-    assert await client.receive() is None
-    assert await client.receive() is None
-    assert not client.connected
+        await stick.disconnect()
+        assert await client.receive() is None
+        assert await client.receive() is None
+        assert not client.connected
 
 
 def test_short_mqtt_packets() -> None:

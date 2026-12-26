@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -143,7 +143,9 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._door_poll_until: datetime | None = None
         self._door_moving = False
         # The MQTT connection, kept open between polls and shared with commands.
-        self.link = MqttLink(entry.runtime_data.session.http, device_id)
+        self.link = MqttLink(
+            entry.runtime_data.session.http, device_id, self._on_stick_message
+        )
 
     # ------------------------------------------------------------------
     # DataUpdateCoordinator
@@ -226,6 +228,32 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
         self._log_change(result["online"])
         return result
+
+    @callback
+    def _on_stick_message(self, message: dict[str, Any]) -> None:
+        """Apply a state the stick published on its own, between polls.
+
+        The stick sends StoA_s at each change of door state and StoA_l_r when
+        the light changes, so a door's end state shows when it is reached,
+        not at the next poll (#14).
+        """
+        fresh: dict[str, Any] = {}
+        _store_reply(message, fresh)
+        if not fresh or not self.data:
+            return
+        interval = self.update_interval
+        if fresh.get("door_position") is not None:
+            self._set_poll_interval(fresh["door_position"])
+            result = self._merge(fresh)
+        else:
+            result = {**self.data, **fresh}
+        if self.update_interval != interval:
+            # A door that moves is polled quickly, in case a message gets lost.
+            self.async_set_updated_data(result)
+        elif result != self.data:
+            # The next poll stays when it was due.
+            self.data = result
+            self.async_update_listeners()
 
     def _log_change(self, online: bool) -> None:
         """Log once when the stick stops answering, and once when it is back."""
