@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -62,7 +62,11 @@ def refresh(refresh_token: str, config: Config) -> AuthResult:
     return _federate(tokens, tokens.get("RefreshToken") or refresh_token, config)
 
 
-def _initiate_auth(config: Config, flow: str, parameters: dict[str, str]) -> dict[str, Any]:
+def _initiate_auth(
+    config: Config,
+    flow: Literal["USER_PASSWORD_AUTH", "REFRESH_TOKEN_AUTH"],
+    parameters: dict[str, str],
+) -> dict[str, Any]:
     cognito_idp = boto3.client(
         "cognito-idp",
         region_name=config.aws_region,
@@ -85,8 +89,7 @@ def _initiate_auth(config: Config, flow: str, parameters: dict[str, str]) -> dic
     if "AuthenticationResult" not in response:
         raise AuthError(f"Unexpected challenge: {response.get('ChallengeName')}")
 
-    result: dict[str, Any] = response["AuthenticationResult"]
-    return result
+    return dict(response["AuthenticationResult"])
 
 
 def _federate(tokens: dict[str, Any], refresh_token: str, config: Config) -> AuthResult:
