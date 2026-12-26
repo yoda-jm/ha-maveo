@@ -270,10 +270,11 @@ Tested by @nilbaer on 2026-12-18 (ZAPF Impulse Premium = Marantec Comfort 380, C
 | Fully open | Goes to the ventilation position |
 | Stopped mid-travel | Goes to the ventilation position, then `StoA_s` 6 |
 | At the ventilation position (6) | **Closes the door completely**, then `StoA_s` 4 |
+| At the wall button's intermediate position (5) | **Closes the door completely** (2026-12-19) |
 
 - From 6, open (1) opens fully and close (2) closes fully.
 - The wall button takes the door from closed to an intermediate position reported as `5`
-  (`IntermediateOpen`).
+  (`IntermediateOpen`). The wall button at position 6 also closes the door completely.
 
 Feature presence: `StoA_ime_learn` → `open:1, close:1` = both positions taught;
 `open:0, close:0` = not configured. `ime_pos_valid` in `StoA_ventilation` carries the
