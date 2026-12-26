@@ -1,0 +1,61 @@
+{
+  "entity": {
+    "button": {
+      "ventilate": {
+        "default": "mdi:weather-windy"
+      }
+    },
+    "camera": {
+      "guest_qr": {
+        "default": "mdi:qrcode"
+      }
+    },
+    "device_tracker": {
+      "location": {
+        "default": "mdi:garage"
+      }
+    },
+    "light": {
+      "garage_light": {
+        "default": "mdi:lightbulb"
+      }
+    },
+    "sensor": {
+      "firmware": {
+        "default": "mdi:chip"
+      },
+      "ttc": {
+        "default": "mdi:timer"
+      },
+      "buzzer": {
+        "default": "mdi:bell"
+      },
+      "stick_type": {
+        "default": "mdi:help-network-outline"
+      },
+      "ht_sensor": {
+        "default": "mdi:chip"
+      },
+      "open_duration": {
+        "default": "mdi:timer-arrow-up-outline"
+      },
+      "close_duration": {
+        "default": "mdi:timer-arrow-down-outline"
+      },
+      "open_count": {
+        "default": "mdi:counter"
+      },
+      "guest": {
+        "default": "mdi:account-key"
+      }
+    }
+  },
+  "services": {
+    "create_guest": {
+      "service": "mdi:account-key"
+    },
+    "remove_guest": {
+      "service": "mdi:account-remove"
+    }
+  }
+}

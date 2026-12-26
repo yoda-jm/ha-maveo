@@ -23,6 +23,7 @@ from homeassistant.helpers.service import async_register_admin_service
 
 from .client import RIGHTS_ADMIN, RIGHTS_RESTRICTED, APIError
 from .const import DOMAIN, SERVICE_CREATE_GUEST, SERVICE_REMOVE_GUEST
+from .errors import translated
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,9 +57,7 @@ def _find_stick(hass: HomeAssistant, device_id: str) -> tuple[dict, str]:
     for data in hass.data.get(DOMAIN, {}).values():
         for maveo_id in maveo_ids & data["devices"].keys():
             return data, maveo_id
-    raise ServiceValidationError(
-        f"Maveo device {device_id} not found, or its account is not loaded"
-    )
+    raise translated(ServiceValidationError, "device_not_found", device_id=device_id)
 
 
 def async_register_services(hass: HomeAssistant) -> None:
@@ -75,7 +74,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                 client.add_guest_user, device_id, ttl_hours * 3600, rights
             )
         except APIError as err:
-            raise HomeAssistantError(f"Guest key not created: {err}") from err
+            raise translated(HomeAssistantError, "guest_create_failed", err) from err
 
         # Refresh guest coordinator so new entities appear
         guest_coord = edata["guest_coordinators"].get(device_id)
@@ -121,7 +120,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                 client.remove_guest_user, device_id, user_id
             )
         except APIError as err:
-            raise HomeAssistantError(f"Guest key not removed: {err}") from err
+            raise translated(HomeAssistantError, "guest_remove_failed", err) from err
 
         guest_coord = edata["guest_coordinators"].get(device_id)
         if guest_coord:

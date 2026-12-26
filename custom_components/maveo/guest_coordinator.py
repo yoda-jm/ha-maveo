@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .client import GuestUser
 from .const import DOMAIN, GUEST_POLL_INTERVAL
+from .errors import translated
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ class MaveoGuestCoordinator(DataUpdateCoordinator[list[GuestUser]]):
                 client.list_guest_users, self.device_id
             )
         except Exception as err:
-            raise UpdateFailed(f"Failed to fetch guests for {self.device_id}: {err}") from err
+            raise translated(UpdateFailed, "cloud_unreachable", err) from err
 
 
 @callback

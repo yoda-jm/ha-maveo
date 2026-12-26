@@ -132,7 +132,7 @@ async def test_unpaired_indoor_sensor_drops_its_readings(
     stick.ht_sensor = None
     await next_poll(hass)
 
-    assert state(hass, "sensor.garage_indoor_sensor") == "not paired"
+    assert state(hass, "sensor.garage_indoor_sensor") == "not_paired"
     assert state(hass, "sensor.garage_indoor_temperature") == "unavailable"
     assert "temperature" not in hass.states.get(
         "sensor.garage_indoor_sensor"

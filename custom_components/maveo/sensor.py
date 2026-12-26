@@ -41,14 +41,13 @@ DEVICE_SENSORS: tuple[MaveoSensorDescription, ...] = (
     MaveoSensorDescription(
         key="firmware",
         translation_key="firmware",
-        icon="mdi:chip",
         entity_category=EntityCategory.DIAGNOSTIC,
         data_key="firmware",
     ),
     MaveoSensorDescription(
         key="ttc",
         translation_key="ttc",
-        icon="mdi:timer",
+        device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement="min",
         state_class=SensorStateClass.MEASUREMENT,
         data_key="ttc_minutes",
@@ -60,19 +59,23 @@ DEVICE_SENSORS: tuple[MaveoSensorDescription, ...] = (
         native_unit_of_measurement="dBm",
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         data_key="wifi_ssid",  # special: handled in extra_state_attributes
     ),
     MaveoSensorDescription(
         key="buzzer",
         translation_key="buzzer",
-        icon="mdi:bell",
+        device_class=SensorDeviceClass.ENUM,
+        options=["on", "off"],
         entity_category=EntityCategory.DIAGNOSTIC,
         data_key="buzzer_on",
     ),
     MaveoSensorDescription(
         key="stick_type",
         translation_key="stick_type",
-        icon="mdi:help-network-outline",
+        device_class=SensorDeviceClass.ENUM,
+        options=["bluefi", "connect"],
+        entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
         data_key="is_bluefi",
     ),
@@ -99,7 +102,8 @@ DEVICE_SENSORS: tuple[MaveoSensorDescription, ...] = (
     MaveoSensorDescription(
         key="ht_sensor",
         translation_key="ht_sensor",
-        icon="mdi:chip",
+        device_class=SensorDeviceClass.ENUM,
+        options=["paired", "not_paired"],
         entity_category=EntityCategory.DIAGNOSTIC,
         data_key="ht_sensor_paired",
     ),
@@ -219,12 +223,12 @@ class MaveoDeviceSensor(CoordinatorEntity[MaveoDeviceCoordinator], SensorEntity)
             is_bluefi = data.get("is_bluefi")
             if is_bluefi is None:
                 return None
-            return "BlueFi" if is_bluefi else "Connect"
+            return "bluefi" if is_bluefi else "connect"
         if self.entity_description.key == "ht_sensor":
             paired = data.get("ht_sensor_paired")
             if paired is None:
                 return None
-            return "paired" if paired else "not paired"
+            return "paired" if paired else "not_paired"
         return data.get(key)
 
     @property
@@ -334,7 +338,6 @@ class MaveoTravelTimeSensor(_DoorTravelSensor):
 class MaveoOpeningsSensor(_DoorTravelSensor):
     """How many times the door has reached its open position."""
 
-    _attr_icon = "mdi:counter"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_native_value = 0
 
@@ -354,7 +357,7 @@ class MaveoGuestSensor(CoordinatorEntity[MaveoGuestCoordinator], SensorEntity):
     """Sensor entity for a single guest key — shows TTL and metadata."""
 
     _attr_has_entity_name = True
-    _attr_icon = "mdi:account-key"
+    _attr_translation_key = "guest"
 
     def __init__(
         self,

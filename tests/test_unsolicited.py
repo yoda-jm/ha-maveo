@@ -13,6 +13,8 @@ from homeassistant.core import HomeAssistant
 from .conftest import add_entry_via_flow
 from .fakes import FakeMaveoApi, FakeStick
 
+pytestmark = pytest.mark.usefixtures("all_entities_enabled")
+
 
 def state(hass: HomeAssistant, entity_id: str) -> str:
     current = hass.states.get(entity_id)
