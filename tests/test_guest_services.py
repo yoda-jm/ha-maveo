@@ -16,6 +16,8 @@ from homeassistant.exceptions import (
     ServiceValidationError,
     Unauthorized,
 )
+from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 
 from custom_components.maveo.client import GuestUser, decode_guest_link
 
@@ -133,6 +135,34 @@ async def test_unknown_device_is_refused(
     with pytest.raises(ServiceValidationError, match="not found"):
         await hass.services.async_call(
             "maveo", "create_guest", {"device_id": "0"}, blocking=True
+        )
+
+
+async def test_services_take_the_device_the_picker_gives(
+    hass: HomeAssistant, entry: ConfigEntry, cloud: FakeMaveoApi
+) -> None:
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    await hass.services.async_call(
+        "maveo", "create_guest", {"device_id": device.id}, blocking=True
+    )
+    request = next(r for r in cloud.requests if r["command"] == "add_user")
+    assert request["deviceid"] == DEVICE_ID
+
+    await hass.services.async_call(
+        "maveo",
+        "remove_guest",
+        {"device_id": device.id, "user_id": cloud.guests[0]["userid"]},
+        blocking=True,
+    )
+    assert cloud.guests == []
+
+
+async def test_services_exist_before_an_account_is_loaded(hass: HomeAssistant) -> None:
+    assert await async_setup_component(hass, "maveo", {})
+    assert hass.services.has_service("maveo", "create_guest")
+    with pytest.raises(ServiceValidationError, match="not loaded"):
+        await hass.services.async_call(
+            "maveo", "create_guest", {"device_id": DEVICE_ID}, blocking=True
         )
 
 

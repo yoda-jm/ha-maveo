@@ -229,7 +229,7 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
                 edata["auth"], edata["config"], door_only
             )
         except Exception as err:  # noqa: BLE001 - device shows offline, poll continues
-            _LOGGER.warning(
+            _LOGGER.debug(
                 "MQTT state fetch failed for %s: %s", self.device_id, err
             )
             self.last_mqtt_error = f"{type(err).__name__}: {err}"
@@ -289,7 +289,20 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
                     self.device_id,
                     self.missed_polls,
                 )
+        self._log_change(result["online"])
         return result
+
+    def _log_change(self, online: bool) -> None:
+        """Log once when the stick stops answering, and once when it is back."""
+        was_online = self.data["online"] if self.data else None
+        if online and was_online is False:
+            _LOGGER.info("Maveo stick %s answers again", self.device_id)
+        elif not online and was_online is not False:
+            _LOGGER.warning(
+                "Maveo stick %s does not answer: %s",
+                self.device_id,
+                self.last_mqtt_error or "no reply to the status request",
+            )
 
     async def _fetch_mqtt_state(
         self, auth: AuthResult, config, door_only: bool

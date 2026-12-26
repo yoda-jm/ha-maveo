@@ -18,6 +18,7 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service import async_register_admin_service
 
 from .client import RIGHTS_ADMIN, RIGHTS_RESTRICTED, APIError
@@ -43,25 +44,31 @@ _REMOVE_SCHEMA = vol.Schema(
 )
 
 
-def _find_entry_data(hass: HomeAssistant, device_id: str) -> dict:
+def _find_stick(hass: HomeAssistant, device_id: str) -> tuple[dict, str]:
+    """Return the entry data and Maveo ID of a loaded stick.
+
+    `device_id` is a Home Assistant device, as the device picker gives it, or
+    the Maveo ID, as the services took it before.
+    """
+    maveo_ids = {device_id}
+    if (device := dr.async_get(hass).async_get(device_id)) is not None:
+        maveo_ids = {i for domain, i in device.identifiers if domain == DOMAIN}
     for data in hass.data.get(DOMAIN, {}).values():
-        if device_id in data.get("devices", {}):
-            return data
-    raise ServiceValidationError(f"Maveo device {device_id} not found")
+        for maveo_id in maveo_ids & data["devices"].keys():
+            return data, maveo_id
+    raise ServiceValidationError(
+        f"Maveo device {device_id} not found, or its account is not loaded"
+    )
 
 
 def async_register_services(hass: HomeAssistant) -> None:
-    """Register Maveo services (idempotent — safe to call on each entry setup)."""
-
-    if hass.services.has_service(DOMAIN, SERVICE_CREATE_GUEST):
-        return
+    """Register the Maveo services."""
 
     async def _create_guest(call: ServiceCall) -> ServiceResponse:
-        device_id = call.data["device_id"]
+        edata, device_id = _find_stick(hass, call.data["device_id"])
         ttl_hours = call.data["ttl_hours"]
         rights = RIGHTS_ADMIN if call.data["admin"] else RIGHTS_RESTRICTED
 
-        edata = _find_entry_data(hass, device_id)
         client = edata["client"]
         try:
             guest = await hass.async_add_executor_job(
@@ -106,10 +113,8 @@ def async_register_services(hass: HomeAssistant) -> None:
         }
 
     async def _remove_guest(call: ServiceCall) -> None:
-        device_id = call.data["device_id"]
+        edata, device_id = _find_stick(hass, call.data["device_id"])
         user_id = call.data["user_id"]
-
-        edata = _find_entry_data(hass, device_id)
         client = edata["client"]
         try:
             await hass.async_add_executor_job(
