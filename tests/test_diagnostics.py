@@ -106,7 +106,7 @@ async def test_diagnostics_show_why_a_stick_is_unavailable(
     device = diag["devices"][DEVICE_ID]
     assert device["state"]["data"]["online"] is False
     assert device["missed_polls"] >= _MISSED_POLLS_BEFORE_OFFLINE
-    assert "HTTP 503" in device["last_mqtt_error"]
+    assert "503" in device["last_mqtt_error"]
     assert device["guests"]["last_update_success"] is False
     assert "HTTP 503" in device["guests"]["last_error"]
     assert "guest-secret" not in json.dumps(diag)

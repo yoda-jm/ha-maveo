@@ -36,9 +36,7 @@ class MaveoGuestCoordinator(DataUpdateCoordinator[list[GuestUser]]):
     async def _async_update_data(self) -> list[GuestUser]:
         await self._session.async_ensure_valid_for_update()
         try:
-            return await self.hass.async_add_executor_job(
-                self._session.client.list_guest_users, self.device_id
-            )
+            return await self._session.client.list_guest_users(self.device_id)
         except Exception as err:
             raise translated(UpdateFailed, "cloud_unreachable", err) from err
 

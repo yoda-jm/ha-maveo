@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .auth import AuthError, AuthResult, InvalidCredentials, authenticate, refresh
@@ -40,6 +41,7 @@ class MaveoSession:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self._hass = hass
         self._entry = entry
+        self.http = async_get_clientsession(hass)
         self.config = get_config(Region(entry.data.get("region", "EU")))
         # Coordinators notice the expiry on the same poll tick: without the
         # lock, each would run its own sign-in (#7).
@@ -50,7 +52,7 @@ class MaveoSession:
         """Get new credentials. Raises AuthError."""
         auth = await self._async_new_credentials(self._entry.data.get(CONF_REFRESH_TOKEN))
         self.auth = auth
-        self.client = MaveoClient(auth, self.config)
+        self.client = MaveoClient(self.http, auth, self.config)
         if auth.refresh_token != self._entry.data.get(CONF_REFRESH_TOKEN):
             self._hass.config_entries.async_update_entry(
                 self._entry,
@@ -95,9 +97,7 @@ class MaveoSession:
         if refresh_token:
             _LOGGER.debug("Renewing the Maveo credentials with the refresh token")
             try:
-                return await self._hass.async_add_executor_job(
-                    refresh, refresh_token, self.config
-                )
+                return await refresh(self.http, refresh_token, self.config)
             except InvalidCredentials as err:
                 _LOGGER.info("Maveo refresh token rejected (%s); signing in again", err)
 
@@ -107,8 +107,8 @@ class MaveoSession:
             raise InvalidCredentials("already rejected")
         _LOGGER.debug("Signing in to Maveo with the password")
         try:
-            return await self._hass.async_add_executor_job(
-                authenticate,
+            return await authenticate(
+                self.http,
                 self._entry.data["email"],
                 self._entry.data["password"],
                 self.config,

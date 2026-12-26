@@ -143,7 +143,9 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._door_poll_until: datetime | None = None
         self._door_moving = False
         # The MQTT connection, kept open between polls and shared with commands.
-        self.link = MqttLink(device_id, self._on_stick_message)
+        self.link = MqttLink(
+            entry.runtime_data.session.http, device_id, self._on_stick_message
+        )
 
     # ------------------------------------------------------------------
     # DataUpdateCoordinator
@@ -406,9 +408,7 @@ class MaveoAccountCoordinator(DataUpdateCoordinator[set[str]]):
     async def _async_update_data(self) -> set[str]:
         await self._session.async_ensure_valid_for_update()
         try:
-            devices = await self.hass.async_add_executor_job(
-                self._session.client.list_devices
-            )
+            devices = await self._session.client.list_devices()
         except APIError as err:
             raise translated(UpdateFailed, "cloud_unreachable", err) from err
 

@@ -46,7 +46,7 @@ The `IdToken` is a standard JWT.  Decoded payload (EU example):
 ## Step 2 — Cognito Identity Pool → identity_id + AWS credentials
 
 ```python
-# botocore / boto3 calls (no raw HTTP needed)
+# Written as boto3 calls. The library posts the same JSON itself: these calls need no signature.
 
 cognito_identity.get_id(
     IdentityPoolId="<identity_pool_id>",

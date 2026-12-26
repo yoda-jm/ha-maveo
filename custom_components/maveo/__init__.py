@@ -42,7 +42,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaveoConfigEntry) -> boo
         raise translated(ConfigEntryNotReady, "cloud_unreachable", err) from err
 
     try:
-        devices = await hass.async_add_executor_job(session.client.list_devices)
+        devices = await session.client.list_devices()
     except APIError as err:
         raise translated(ConfigEntryNotReady, "cloud_unreachable", err) from err
 
