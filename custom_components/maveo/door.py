@@ -43,7 +43,7 @@ class DoorTracker:
     """Turns door positions into travels.
 
     Only a full travel started by a command is timed. A door moved by a remote
-    or the wall button is seen up to one poll late, and a door that starts
+    or the wall button can be seen up to one poll late, and a door that starts
     part-way takes less time: either would hide a door that slows down.
     """
 

@@ -2,11 +2,13 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5)](https://github.com/hacs/integration)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2026.3%2B-blue)](https://www.home-assistant.io/)
-[![IoT Class](https://img.shields.io/badge/IoT%20class-Cloud%20Polling-yellow)](https://developers.home-assistant.io/docs/creating_integration_manifest#iot-class)
+[![IoT Class](https://img.shields.io/badge/IoT%20class-Cloud%20Push-blue)](https://developers.home-assistant.io/docs/creating_integration_manifest#iot-class)
 [![License: MIT](https://img.shields.io/github/license/yoda-jm/ha-maveo)](https://opensource.org/license/mit)
 [![hassfest](https://github.com/yoda-jm/ha-maveo/actions/workflows/hassfest.yaml/badge.svg)](https://github.com/yoda-jm/ha-maveo/actions/workflows/hassfest.yaml)
 [![HACS validation](https://github.com/yoda-jm/ha-maveo/actions/workflows/hacs.yaml/badge.svg)](https://github.com/yoda-jm/ha-maveo/actions/workflows/hacs.yaml)
+[![Tests](https://github.com/yoda-jm/ha-maveo/actions/workflows/tests.yaml/badge.svg)](https://github.com/yoda-jm/ha-maveo/actions/workflows/tests.yaml)
 [![Ruff](https://github.com/yoda-jm/ha-maveo/actions/workflows/lint.yaml/badge.svg)](https://github.com/yoda-jm/ha-maveo/actions/workflows/lint.yaml)
+[![CodeQL](https://github.com/yoda-jm/ha-maveo/actions/workflows/codeql.yaml/badge.svg)](https://github.com/yoda-jm/ha-maveo/actions/workflows/codeql.yaml)
 
 Control your **Marantec Maveo** garage door stick from Home Assistant.
 
@@ -167,7 +169,8 @@ The door then moves with nobody watching it: make sure its safety devices work.
 
 | Data | Interval |
 |------|----------|
-| Device state (door, light, WiFi…) | 30 s — MQTT burst-poll |
+| Door and light | As soon as the stick reports a change, usually within 1 or 2 s — MQTT |
+| All device values (door, light, WiFi…) | 30 s — MQTT burst-poll, also in case a message gets lost |
 | Guest key list | 60 s — REST |
 | Sticks on the account | 10 min — REST |
 | Door position while the door moves | 2 s |
@@ -177,7 +180,8 @@ The door then moves with nobody watching it: make sure its safety devices work.
 
 ## Known limitations
 
-- A door moved with a remote or the wall button shows up within about 30 seconds.
+- A change made while the connection to the cloud is down, or whose message gets lost, shows
+  up at the next check, up to 30 seconds later.
 - Opening and closing times are accurate to about 2 seconds, and only full travels started
   from Home Assistant are timed.
 - Only the sticks the account owns are listed, not the doors someone shared with it.

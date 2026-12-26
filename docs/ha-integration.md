@@ -11,7 +11,7 @@ ha-maveo/
 │       ├── const.py                       ← constants, platform list
 │       ├── __init__.py                    ← setup / unload entry
 │       ├── config_flow.py                 ← UI setup: email / password / region
-│       ├── coordinator.py                 ← device state via MQTT burst-poll (30 s)
+│       ├── coordinator.py                 ← device state: pushed by the stick, and MQTT burst-poll (30 s)
 │       ├── guest_coordinator.py           ← guest list via REST poll (60 s)
 │       ├── cover.py                       ← garage door (open / close / stop)
 │       ├── light.py                       ← garage light (on / off)
