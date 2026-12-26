@@ -26,7 +26,7 @@ Control your **Marantec Maveo** garage door stick from Home Assistant.
 | **Binary sensor** — Connectivity | Cloud connection status |
 | **Sensor** — Firmware | Stick firmware version |
 | **Sensor** — Time-to-close | Auto-close timer in minutes |
-| **Sensor** — WiFi signal | RSSI in dBm + SSID attribute |
+| **Sensor** — WiFi signal | RSSI in dBm + SSID attribute. Disabled by default |
 | **Sensor** — Buzzer | Buzzer state |
 | **Sensor** — Opening time / Closing time | Seconds the last full travel started from Home Assistant took, to about 2 s; its history shows a door that slows down |
 | **Sensor** — Openings | How many times the door has opened since the sensor was added |
@@ -177,6 +177,19 @@ logger:
   logs:
     custom_components.maveo: debug
 ```
+
+## Upgrading from 0.1.0
+
+Automations and templates that use these need a change:
+
+- **Stick type** reads `bluefi` or `connect` instead of `BlueFi` or `Connect`, and
+  **Indoor sensor** reads `not_paired` instead of `not paired`. The interface shows them as
+  before.
+- `maveo.create_guest` no longer posts a notification with the link: it returns the link to
+  the script that called it. See [the example](#maveocreate_guest).
+
+The WiFi signal, the stick type and the guest QR cameras are disabled on new installations.
+Those you already have stay enabled.
 
 ## Removal
 

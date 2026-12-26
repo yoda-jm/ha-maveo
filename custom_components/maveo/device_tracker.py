@@ -27,7 +27,6 @@ class MaveoGarageLocation(CoordinatorEntity[MaveoDeviceCoordinator], TrackerEnti
 
     _attr_has_entity_name = True
     _attr_translation_key = "location"
-    _attr_icon = "mdi:garage"
     _attr_source_type = SourceType.GPS
 
     def __init__(self, coordinator: MaveoDeviceCoordinator, device) -> None:

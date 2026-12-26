@@ -24,6 +24,7 @@ def state(hass: HomeAssistant, entity_id: str) -> str:
     return current.state
 
 
+@pytest.mark.usefixtures("all_entities_enabled")
 async def test_entities_reflect_the_stick(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> None:
@@ -35,10 +36,10 @@ async def test_entities_reflect_the_stick(
     assert state(hass, "sensor.garage_time_to_close") == "5"
     assert state(hass, "sensor.garage_wifi_signal") == "-61"
     assert state(hass, "sensor.garage_buzzer") == "off"
-    assert state(hass, "sensor.garage_stick_type_guessed") == "Connect"
+    assert state(hass, "sensor.garage_stick_type_guessed") == "connect"
     assert state(hass, "sensor.garage_outdoor_temperature") == "12.34"
     assert state(hass, "sensor.garage_outdoor_humidity") == "56.0"
-    assert state(hass, "sensor.garage_indoor_sensor") == "not paired"
+    assert state(hass, "sensor.garage_indoor_sensor") == "not_paired"
     assert state(hass, "sensor.garage_indoor_temperature") == "unavailable"
 
     cover = hass.states.get("cover.garage_garage_door")
@@ -72,13 +73,14 @@ async def test_read_commands_only(
     assert not [c for c in stick.commands if "AtoS_g" in c or "AtoS_l" in c]
 
 
+@pytest.mark.usefixtures("all_entities_enabled")
 async def test_bluefi_stick_is_detected(
     hass: HomeAssistant, cloud: FakeMaveoApi, stick: FakeStick
 ) -> None:
     stick.bluefi = True
     await add_entry_via_flow(hass)
 
-    assert state(hass, "sensor.garage_stick_type_guessed") == "BlueFi"
+    assert state(hass, "sensor.garage_stick_type_guessed") == "bluefi"
     assert state(hass, "cover.garage_garage_door") == "closed"
 
 

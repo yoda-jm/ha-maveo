@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from .config import Config
 
@@ -78,6 +78,8 @@ def _initiate_auth(config: Config, flow: str, parameters: dict) -> dict:
         error = e.response["Error"]
         cls = InvalidCredentials if error["Code"] in _REJECTED_CODES else AuthError
         raise cls(f"Login failed: {error['Message']}") from e
+    except BotoCoreError as e:  # Cognito was not reached
+        raise AuthError(f"Login failed: {e}") from e
 
     if "AuthenticationResult" not in response:
         raise AuthError(f"Unexpected challenge: {response.get('ChallengeName')}")
@@ -113,6 +115,8 @@ def _federate(tokens: dict, refresh_token: str, config: Config) -> AuthResult:
         raise AuthError(
             f"Failed to get AWS credentials: {e.response['Error']['Message']}"
         ) from e
+    except BotoCoreError as e:
+        raise AuthError(f"Failed to get AWS credentials: {e}") from e
 
     creds = creds_resp["Credentials"]
     return AuthResult(

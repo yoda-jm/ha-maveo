@@ -17,6 +17,7 @@ from .client import APIError, MaveoClient
 from .config import Region, get_config
 from .const import DOMAIN, PLATFORMS
 from .coordinator import MaveoAccountCoordinator, MaveoDeviceCoordinator
+from .errors import translated
 from .guest_coordinator import MaveoGuestCoordinator
 from .services import async_register_services
 
@@ -43,16 +44,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             authenticate, email, password, config
         )
     except InvalidCredentials as err:
-        raise ConfigEntryAuthFailed(f"Maveo password rejected: {err}") from err
+        raise translated(ConfigEntryAuthFailed, "auth_failed", err) from err
     except AuthError as err:
-        raise ConfigEntryNotReady(f"Authentication failed: {err}") from err
+        raise translated(ConfigEntryNotReady, "cloud_unreachable", err) from err
 
     client = MaveoClient(auth, config)
 
     try:
         devices = await hass.async_add_executor_job(client.list_devices)
     except APIError as err:
-        raise ConfigEntryNotReady(f"Failed to list devices: {err}") from err
+        raise translated(ConfigEntryNotReady, "cloud_unreachable", err) from err
 
     # An account can sign in and still own no stick in this cloud: a Maveo
     # Box, a door shared by someone else, or the other region (#6, #11).

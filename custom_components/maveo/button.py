@@ -10,6 +10,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import MaveoDeviceCoordinator
+from .errors import translated
 from .iot import DOOR_INTERMEDIATE_CLOSED, DOOR_INTERMEDIATE_OPEN, Command
 
 
@@ -36,7 +37,6 @@ class MaveoVentilateButton(CoordinatorEntity[MaveoDeviceCoordinator], ButtonEnti
 
     _attr_has_entity_name = True
     _attr_translation_key = "ventilate"
-    _attr_icon = "mdi:weather-windy"
 
     def __init__(self, coordinator: MaveoDeviceCoordinator, device) -> None:
         super().__init__(coordinator)
@@ -59,12 +59,7 @@ class MaveoVentilateButton(CoordinatorEntity[MaveoDeviceCoordinator], ButtonEnti
         # not do that.
         position = (self.coordinator.data or {}).get("door_position")
         if position == DOOR_INTERMEDIATE_CLOSED:
-            raise HomeAssistantError(
-                "The door is already at the ventilation position."
-            )
+            raise translated(HomeAssistantError, "already_ventilating")
         if position == DOOR_INTERMEDIATE_OPEN:
-            raise HomeAssistantError(
-                "From the intermediate position, Ventilate would close the "
-                "door. Open or close it first."
-            )
+            raise translated(HomeAssistantError, "ventilate_would_close")
         await self.coordinator.async_send_command(Command.GARAGE_VENTILATE)

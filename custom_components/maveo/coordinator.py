@@ -22,6 +22,7 @@ from .const import (
     DOOR_POLL_INTERVAL,
 )
 from .door import MAX_TRAVEL, Direction, Move
+from .errors import translated
 from .iot import DOOR_CLOSING, DOOR_OPENING, Command, MaveoIoTClient
 from .mqtt_link import MqttLink
 
@@ -168,7 +169,9 @@ class _AccountAuth:
         # Don't retry a password Cognito already rejected: each coordinator
         # would try it again, which can lock the account.
         if edata.get("password_rejected"):
-            raise ConfigEntryAuthFailed("Maveo password rejected")
+            raise translated(
+                ConfigEntryAuthFailed, "auth_failed", error="already rejected"
+            )
 
         _LOGGER.debug("Signing in to Maveo with the password")
         try:
@@ -177,7 +180,7 @@ class _AccountAuth:
             )
         except InvalidCredentials as err:
             edata["password_rejected"] = True
-            raise ConfigEntryAuthFailed(f"Maveo password rejected: {err}") from err
+            raise translated(ConfigEntryAuthFailed, "auth_failed", err) from err
 
 
 class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]):
@@ -214,7 +217,7 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
         except ConfigEntryAuthFailed:
             raise
         except Exception as err:
-            raise UpdateFailed(f"Auth refresh failed: {err}") from err
+            raise translated(UpdateFailed, "cloud_unreachable", err) from err
 
         edata = self._edata()
         door_only = self.data is not None and self.update_interval == _DOOR_POLL
@@ -375,17 +378,16 @@ class MaveoDeviceCoordinator(_AccountAuth, DataUpdateCoordinator[dict[str, Any]]
                     status: dict[str, Any] = {}
                     await _read_status(iot, status, patient=True)
                     if "is_bluefi" not in status:
-                        raise HomeAssistantError(
-                            f"Maveo stick {self.device_id} is not answering; "
-                            "command not sent"
+                        raise translated(
+                            HomeAssistantError, "stick_silent", device_id=self.device_id
                         )
                 await iot.send(command)
             except HomeAssistantError:
                 raise
             except Exception as err:
                 await self.link.drop()
-                raise HomeAssistantError(
-                    f"Command to Maveo stick {self.device_id} failed: {err}"
+                raise translated(
+                    HomeAssistantError, "command_failed", err, device_id=self.device_id
                 ) from err
 
         if "AtoS_g" not in command:
@@ -446,13 +448,13 @@ class MaveoAccountCoordinator(_AccountAuth, DataUpdateCoordinator[set[str]]):
         except ConfigEntryAuthFailed:
             raise
         except Exception as err:
-            raise UpdateFailed(f"Auth refresh failed: {err}") from err
+            raise translated(UpdateFailed, "cloud_unreachable", err) from err
         try:
             devices = await self.hass.async_add_executor_job(
                 self._edata()["client"].list_devices
             )
         except APIError as err:
-            raise UpdateFailed(f"Failed to list devices: {err}") from err
+            raise translated(UpdateFailed, "cloud_unreachable", err) from err
 
         current = {d.id for d in devices}
         missing = self._loaded - current

@@ -66,7 +66,7 @@ class MaveoGuestQRCamera(CoordinatorEntity[MaveoGuestCoordinator], Camera):
     """Camera entity that displays a guest key's share link as a QR code."""
 
     _attr_has_entity_name = True
-    _attr_icon = "mdi:qrcode"
+    _attr_translation_key = "guest_qr"
     # The QR code is the key, and every user can view a camera: an administrator
     # enables it to show a key.
     _attr_entity_registry_enabled_default = False
