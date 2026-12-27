@@ -25,6 +25,14 @@ Usage:
     python cli.py firebase-rc                  # fetch Firebase Remote Config
     python cli.py pro-customer                 # MaveoPro profile + devices (api.yourgateway.io)
     python cli.py --region US devices
+
+With a stick redirected to an MQTT broker at home, and no Maveo account
+(see docs/local-mode.md):
+    python cli.py --local <broker> devices     # listen for sticks and show their ids
+    python cli.py --local <broker> info <device_id>
+    python cli.py --local <broker> control <device_id> light-on
+    python cli.py --local <broker> raw <device_id> <json>
+    python cli.py --local <broker> bugreport <device_id>
 """
 
 import argparse
@@ -56,6 +64,7 @@ from maveo import (
     get_config,
     get_installation_token,
 )
+from maveo.local import LocalClient, LocalError, discover, parse_broker
 
 KEYRING_SERVICE = "maveo"
 KEYRING_EMAIL_KEY = "_account"
@@ -214,6 +223,37 @@ async def cmd_remove_guest(session, config, device_id: str, user_id: str):
     print(f"Guest user {user_id} removed.")
 
 
+async def _ask(iot, command: dict, key: str, timeout: float = 3.0) -> dict | None:
+    """Send a read command and return the message that holds its answer.
+
+    Other messages can come first: the state dump of a BlueFi stick, a change
+    of the door, or the answer to another client.
+    """
+    await iot.send(command)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while (left := deadline - loop.time()) > 0:
+        pkt = await iot.receive(timeout=left)
+        if pkt is None:
+            return None
+        data = pkt.get("json")
+        if isinstance(data, dict) and key in data:
+            return data
+    return None
+
+
+async def _send_and_listen(iot, command: dict, topic: str, listen: float):
+    """Send a command and print all the messages that follow."""
+    print(f"Subscribed: {await iot.subscribe()}")
+    await iot.send(command, topic=topic)
+    print(f"Sent. Listening for {listen}s...")
+    deadline = asyncio.get_running_loop().time() + listen
+    while asyncio.get_running_loop().time() < deadline:
+        pkt = await iot.receive(timeout=1.0)
+        if pkt:
+            print(f"  << {pkt}")
+
+
 async def _fetch_device_info(session, auth, config, device_id: str, need_gps: bool, need_name: bool) -> dict:
     """Fetch device name and/or GPS from the stick via MQTT."""
     result = {}
@@ -306,32 +346,25 @@ async def cmd_control(session, config, device_id: str, action: str, listen: floa
     print(f"Device  : {status.device}")
     print(f"Sending : {action} → {_ACTIONS[action]}")
 
-    async def _run():
-        async with MaveoIoTClient(session, auth, config, device_id) as iot:
-            print("WebSocket connected")
-            suback = await iot.subscribe()
-            print(f"Subscribed ({device_id}/rsp): {suback}")
-            await iot.send(_ACTIONS[action])
-            print("Command sent. Listening for responses...")
-            deadline = asyncio.get_running_loop().time() + listen
-            while asyncio.get_running_loop().time() < deadline:
-                pkt = await iot.receive(timeout=1.0)
-                if pkt:
-                    print(f"  << {pkt}")
+    async with MaveoIoTClient(session, auth, config, device_id) as iot:
+        await _send_and_listen(iot, _ACTIONS[action], f"{device_id}/cmd", listen)
 
-    await _run()
+
+def _parse_payload(payload: str) -> dict:
+    import json as _json
+
+    try:
+        return _json.loads(payload)
+    except _json.JSONDecodeError as e:
+        print(f"Invalid JSON: {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 async def cmd_raw(session, config, device_id: str, payload: str, listen: float, topic: str | None):
     """Send a raw JSON payload to the device command topic and print all responses."""
     import json as _json
 
-    try:
-        command = _json.loads(payload)
-    except _json.JSONDecodeError as e:
-        print(f"Invalid JSON: {e}", file=sys.stderr)
-        sys.exit(1)
-
+    command = _parse_payload(payload)
     auth = await _login(session, config)
     client = MaveoClient(session, auth, config)
 
@@ -344,23 +377,8 @@ async def cmd_raw(session, config, device_id: str, payload: str, listen: float, 
     print(f"Topic   : {cmd_topic}")
     print(f"Payload : {_json.dumps(command)}")
 
-    async def _run():
-        async with MaveoIoTClient(session, auth, config, device_id) as iot:
-            print("WebSocket connected")
-            suback = await iot.subscribe()
-            print(f"SUBACK  : {suback}")
-
-            await iot.send(command, topic=cmd_topic)
-            print(f"Sent    : {_json.dumps(command)}")
-            print(f"Listening for {listen}s...")
-
-            deadline = asyncio.get_running_loop().time() + listen
-            while asyncio.get_running_loop().time() < deadline:
-                pkt = await iot.receive(timeout=1.0)
-                if pkt:
-                    print(f"  << {pkt}")
-
-    await _run()
+    async with MaveoIoTClient(session, auth, config, device_id) as iot:
+        await _send_and_listen(iot, command, cmd_topic, listen)
 
 
 async def cmd_info(session, config, device_id: str):
@@ -372,37 +390,16 @@ async def cmd_info(session, config, device_id: str):
     if not status.is_online:
         print(f"Warning: cloud reports status '{status.device}'; probing device anyway...", file=sys.stderr)
 
-    READ_COMMANDS = [
-        ("Door status",     Command.STATUS),
-        ("Firmware",        Command.VERSION),
-        ("Light",           Command.LIGHT_READ),
-        ("Serial",          Command.SERIAL),
-        ("Device name",     Command.NAME_READ),
-        ("Time-to-close",   Command.TTC_READ),
-        ("Buzzer",          Command.BUZZER_READ),
-        ("GPS",             Command.GPS_READ),
-        ("WiFi",            Command.WIFI_READ),
-    ]
-
-    async def _run():
-        results = {}
-        async with MaveoIoTClient(session, auth, config, device_id) as iot:
-            await iot.subscribe()
-            for label, cmd in READ_COMMANDS:
-                await iot.send(cmd)
-                pkt = await iot.receive(timeout=3.0)
-                if pkt and "json" in pkt:
-                    results[label] = pkt["json"]
-                else:
-                    results[label] = None
-        return results
-
-    results = await _run()
+    async with MaveoIoTClient(session, auth, config, device_id) as iot:
+        results = await _read_all(iot)
 
     print(f"{'Device ID':<20}: {device_id}")
     print(f"{'Cloud status':<20}: {status.device}")
     print()
+    _print_info(results)
 
+
+def _print_info(results: dict):
     for label, data in results.items():
         if data is None:
             print(f"  {label:<18}: (no response)")
@@ -425,8 +422,8 @@ async def cmd_info(session, config, device_id: str):
             val = data.get("StoA_ttc_r", 0)
             print(f"  {label:<18}: {'disabled' if val == 0 else f'{val} min'}")
         elif label == "Buzzer":
-            val = data.get("StoA_buzzer_r")
-            print(f"  {label:<18}: {'on' if val else 'off'}")
+            val = data.get("StoA_buzzer_r")  # "0" or "1", as text
+            print(f"  {label:<18}: {'on' if str(val) == '1' else 'off'}")
         elif label == "GPS":
             if data.get("StoA_gps") == 0:
                 print(f"  {label:<18}: lat={data.get('lat')}, lng={data.get('lng')}")
@@ -440,7 +437,7 @@ async def cmd_info(session, config, device_id: str):
             print(f"  {label:<18}: ssid={ssid}  ip={ip}  mac={mac}  rssi={rssi} dBm")
 
 
-_BUGREPORT_READ_COMMANDS = [
+_READ_COMMANDS = [
     ("Door status",   Command.STATUS,      "StoA_s"),
     ("Firmware",      Command.VERSION,     "StoA_v"),
     ("Light",         Command.LIGHT_READ,  "StoA_l_r"),
@@ -448,15 +445,19 @@ _BUGREPORT_READ_COMMANDS = [
     ("Device name",   Command.NAME_READ,   "StoA_name_r"),
     ("Time-to-close", Command.TTC_READ,    "StoA_ttc_r"),
     ("Buzzer",        Command.BUZZER_READ, "StoA_buzzer_r"),
-    ("GPS",           Command.GPS_READ,    None),
-    ("WiFi",          Command.WIFI_READ,   None),
+    ("GPS",           Command.GPS_READ,    "StoA_gps"),
+    ("WiFi",          Command.WIFI_READ,   "StoA_wifi_ap"),
 ]
+
+
+async def _read_all(iot) -> dict[str, dict | None]:
+    """Answer of the stick to each read command, None if it did not answer."""
+    await iot.subscribe()
+    return {label: await _ask(iot, cmd, key) for label, cmd, key in _READ_COMMANDS}
 
 
 async def _bugreport_device(session, client, auth, config, device: "Device", redact: bool, verbose: bool) -> list[str]:
     """Return report lines for a single device."""
-    import json as _json
-
     lines = [f"=== Device: {device.name} ({device.id}) ===", ""]
 
     lines.append("--- Cloud Status ---")
@@ -481,23 +482,21 @@ async def _bugreport_device(session, client, auth, config, device: "Device", red
     if not online:
         lines.append("(cloud reported device offline — probing over MQTT anyway)")
 
-    async def _run():
-        results = {}
-        async with MaveoIoTClient(session, auth, config, device.id) as iot:
-            await iot.subscribe()
-            for label, cmd, _ in _BUGREPORT_READ_COMMANDS:
-                await iot.send(cmd)
-                pkt = await iot.receive(timeout=3.0)
-                results[label] = pkt["json"] if (pkt and "json" in pkt) else None
-        return results
-
     try:
-        results = await _run()
+        async with MaveoIoTClient(session, auth, config, device.id) as iot:
+            results = await _read_all(iot)
     except Exception as e:  # noqa: BLE001 - report the error and keep going
         lines.append(f"ERROR fetching IoT data: {e}")
         return lines
 
-    for label, _, response_key in _BUGREPORT_READ_COMMANDS:
+    return lines + _sensor_lines(results, redact, verbose)
+
+
+def _sensor_lines(results: dict, redact: bool, verbose: bool) -> list[str]:
+    import json as _json
+
+    lines = []
+    for label, _, _ in _READ_COMMANDS:
         data = results.get(label)
         if data is None:
             lines.append(f"  {label:<18}: (no response)")
@@ -521,8 +520,8 @@ async def _bugreport_device(session, client, auth, config, device: "Device", red
             val = data.get("StoA_ttc_r", 0)
             lines.append(f"  {label:<18}: {'disabled' if val == 0 else f'{val} min'}")
         elif label == "Buzzer":
-            val = data.get("StoA_buzzer_r")
-            lines.append(f"  {label:<18}: {'on' if val else 'off'}")
+            val = data.get("StoA_buzzer_r")  # "0" or "1", as text
+            lines.append(f"  {label:<18}: {'on' if str(val) == '1' else 'off'}")
         elif label == "GPS":
             if data.get("StoA_gps") == 0:
                 lat, lng = data.get("lat"), data.get("lng")
@@ -656,6 +655,71 @@ async def cmd_rename(session, config, device_id: str, name: str):
 
 
 # ---------------------------------------------------------------------------
+# Local broker
+# ---------------------------------------------------------------------------
+
+LOCAL_COMMANDS = ("devices", "info", "control", "raw", "bugreport")
+
+
+async def cmd_local_devices(client: LocalClient, listen: float):
+    print(f"Listening for {listen:g}s (Ctrl-C to stop). A stick shows up when it says something:")
+    print("turn the garage light on or off, move the door, or unplug the stick and plug it back in.")
+    found = set()
+    async for device_id, name in discover(client, listen):
+        found.add(device_id)
+        print(f"  [{device_id}]  {name or '(asking its name...)'}", flush=True)
+    if not found:
+        print("No stick heard. See docs/local-mode.md, \"No stick heard\".")
+
+
+async def _run_local_command(args):
+    """Run a command through a broker at home, without the Maveo cloud."""
+    if args.command not in LOCAL_COMMANDS:
+        raise LocalError(
+            f"'{args.command}' needs the Maveo cloud. With --local: {', '.join(LOCAL_COMMANDS)}"
+        )
+    device_id = getattr(args, "device_id", None)
+    if args.command == "bugreport" and not device_id:
+        raise LocalError("With --local, bugreport needs a device id: 'devices' shows it")
+    command = _parse_payload(args.payload) if args.command == "raw" else None
+    host, port = parse_broker(args.local)
+    password = None
+    if args.local_user:
+        password = os.environ.get("MAVEO_LOCAL_PASSWORD") or getpass.getpass("Broker password: ")
+
+    async with LocalClient(host, port, args.local_user, password, device_id or "") as iot:
+        if args.command == "devices":
+            await cmd_local_devices(iot, args.listen)
+        elif args.command == "control":
+            print(f"Sending : {args.action} → {_ACTIONS[args.action]}")
+            await _send_and_listen(iot, _ACTIONS[args.action], f"{device_id}/cmd", args.listen)
+        elif args.command == "raw":
+            await _send_and_listen(iot, command, args.topic or f"{device_id}/cmd", args.listen)
+        elif args.command == "info":
+            results = await _read_all(iot)
+            print(f"{'Device ID':<20}: {device_id}")
+            print(f"{'Local broker':<20}: {host}:{port}")
+            print()
+            _print_info(results)
+        elif args.command == "bugreport":
+            from datetime import datetime
+
+            results = await _read_all(iot)
+            print("\n".join([
+                "```",
+                "Maveo Bug Report",
+                f"Generated : {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}",
+                "Mode      : local broker",
+                f"Version   : {_version()}",
+                "",
+                f"=== Device: {device_id} ===",
+                "",
+                *_sensor_lines(results, not args.no_redact, args.verbose),
+                "```",
+            ]))
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -710,11 +774,24 @@ def main():
         help="API region (default: EU)",
     )
 
+    parser.add_argument(
+        "--local", metavar="HOST[:PORT]",
+        help="Use this MQTT broker instead of the Maveo cloud (default port: 1883)."
+             f" Works with: {', '.join(LOCAL_COMMANDS)}. See docs/local-mode.md",
+    )
+    parser.add_argument(
+        "--local-user", metavar="NAME",
+        help="User name for the local broker, if it asks for one. The password comes"
+             " from MAVEO_LOCAL_PASSWORD or a prompt",
+    )
+
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("configure",    help="Save credentials to the OS keychain")
     sub.add_parser("logout",       help="Remove credentials from the OS keychain")
     sub.add_parser("login",        help="Test login and show identity info")
-    sub.add_parser("devices",      help="List all devices")
+    p = sub.add_parser("devices",  help="List all devices")
+    p.add_argument("--listen", type=float, default=120.0, metavar="SECS",
+                   help="With --local, seconds to listen for sticks (default: 120)")
     sub.add_parser("firebase-token", help="Get a Firebase Installation auth token (Maveo app project)")
     sub.add_parser("firebase-rc",  help="Fetch Firebase Remote Config (Maveo app project)")
 
@@ -791,6 +868,16 @@ def main():
     p.add_argument("name")
 
     args = parser.parse_args()
+
+    if args.local:
+        try:
+            asyncio.run(_run_local_command(args))
+        except (LocalError, ConnectionError) as e:
+            print(f"Local broker error: {e}", file=sys.stderr)
+            sys.exit(1)
+        except KeyboardInterrupt:
+            print("Stopped.")
+        return
 
     if args.command == "configure":
         cmd_configure()

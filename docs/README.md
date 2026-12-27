@@ -11,6 +11,7 @@ native library `libmaveo-app_armeabi-v7a.so`, and live traffic analysis.
 | [authentication.md](authentication.md) | AWS Cognito USER_PASSWORD_AUTH + Identity Pool credential flow |
 | [rest-api.md](rest-api.md) | All working REST API commands (`/admin` and `/user` endpoints) |
 | [iot-mqtt.md](iot-mqtt.md) | MQTT-over-WebSocket protocol, SigV4 signing, MQTT packet format |
+| [local-mode.md](local-mode.md) | A stick on an MQTT broker at home, without the cloud: setup, `cli.py --local`, limits |
 | [guest-flow.md](guest-flow.md) | Guest user lifecycle: create, authenticate, IoT access |
 | [nymea-proxy.md](nymea-proxy.md) | Nymea remote proxy architecture (partially blocked — low priority) |
 | [investigations.md](investigations.md) | Dead ends, resolved issues, open questions |
