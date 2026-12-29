@@ -15,7 +15,8 @@ import asyncio
 import hashlib
 import hmac
 import json
-from collections.abc import Mapping
+import logging
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, ClassVar, Self
 
@@ -23,6 +24,8 @@ import aiohttp
 
 from .auth import AuthResult
 from .config import Config
+
+_LOGGER = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Commands (from decompiled libmaveo-app)
@@ -291,7 +294,13 @@ class MaveoIoTClient:
         auth: AuthResult,
         config: Config,
         device_id: str,
+        on_sent: Callable[[Mapping[str, Any]], None] | None = None,
+        on_received: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
+        # Called with each command sent, and with each JSON message as it
+        # arrives, which can be seconds before receive() returns it.
+        self._on_sent     = on_sent
+        self._on_received = on_received
         self._session   = session
         self._auth      = auth
         self._config    = config
@@ -349,9 +358,8 @@ class MaveoIoTClient:
         if pkt.get("return_code", 1) != 0:
             raise ConnectionError(f"MQTT connection refused, code: {pkt['return_code']}")
 
-    @staticmethod
     async def _read(
-        ws: aiohttp.ClientWebSocketResponse, incoming: asyncio.Queue[bytes | None]
+        self, ws: aiohttp.ClientWebSocketResponse, incoming: asyncio.Queue[bytes | None]
     ) -> None:
         """Queue what arrives until the connection closes.
 
@@ -365,8 +373,20 @@ class MaveoIoTClient:
                 # connection (ERROR) ends the loop.
                 if message.type is aiohttp.WSMsgType.BINARY:
                     incoming.put_nowait(message.data)
+                    self._notify(message.data)
         finally:
             incoming.put_nowait(None)
+
+    def _notify(self, data: bytes) -> None:
+        if self._on_received is None:
+            return
+        try:
+            message = _parse_mqtt_packet(data).get("json")
+            if isinstance(message, dict):
+                self._on_received(message)
+        except Exception:
+            # The reader must go on: receive() handles the packet itself.
+            _LOGGER.exception("Handling a message from %s failed", self._device_id)
 
     @property
     def connected(self) -> bool:
@@ -406,7 +426,10 @@ class MaveoIoTClient:
         packet = _mqtt_publish_packet(
             topic or self._cmd_topic, json.dumps(command).encode()
         )
-        await self._connection().send_bytes(packet)
+        connection = self._connection()
+        if self._on_sent is not None:
+            self._on_sent(command)  # before the answer can come
+        await connection.send_bytes(packet)
 
     async def receive(self, timeout: float = 5.0) -> dict[str, Any] | None:
         """Wait for an incoming MQTT packet. Returns None on timeout or connection close."""

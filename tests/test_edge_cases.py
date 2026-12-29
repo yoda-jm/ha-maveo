@@ -94,10 +94,10 @@ async def test_second_press_does_not_restart_the_clock(
     coordinator = entry.runtime_data.coordinators[DEVICE_ID]
     stick.replies["AtoS_s"] = {"StoA_s": 1}
     await open_door(hass)
-    first = coordinator.last_move
+    first = coordinator.door.last_move
     assert first is not None
     await open_door(hass)
-    assert coordinator.last_move is first
+    assert coordinator.door.last_move is first
 
 
 async def test_poll_on_a_connection_that_breaks(
@@ -271,8 +271,31 @@ async def test_library_client_on_its_own(
     async with MaveoIoTClient(session.http, session.auth, session.config, DEVICE_ID) as client:
         await client.subscribe()
         assert await client.ping()
+        await client.send(Command.STATUS)
+        assert await client.receive() is not None
     with pytest.raises(ConnectionError, match="Not connected"):
         await client.send(Command.STATUS)
+
+
+async def test_failing_callback_does_not_stop_the_reader(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    stick: FakeStick,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fail(_: dict[str, Any]) -> None:
+        raise ValueError("bad message")
+
+    session = entry.runtime_data.session
+    async with MaveoIoTClient(
+        session.http, session.auth, session.config, DEVICE_ID, on_received=fail
+    ) as client:
+        await client.subscribe()
+        await client.send(Command.STATUS)
+        packet = await client.receive()
+    assert packet is not None
+    assert packet["json"] == {"StoA_s": 4}
+    assert "bad message" in caplog.text
 
 
 async def test_server_that_does_not_speak_mqtt(

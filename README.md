@@ -44,8 +44,9 @@ Every stick the account owns is added.
 | **Sensor** — Time-to-close | Auto-close timer in minutes |
 | **Sensor** — WiFi signal | RSSI in dBm + SSID attribute. Disabled by default |
 | **Sensor** — Buzzer | Buzzer state |
-| **Sensor** — Opening time / Closing time | Seconds the last full travel started from Home Assistant took, to about 2 s; its history shows a door that slows down |
+| **Sensor** — Opening time / Closing time | Seconds the last full travel took, whatever started it; its history shows a door that slows down |
 | **Sensor** — Openings | How many times the door has opened since the sensor was added |
+| **Sensor** — Last move started by | Home Assistant, the Maveo cloud (another client, such as the Maveo app), or neither (remote, wall button, auto-close timer). Unknown when the start was missed |
 | **Device tracker** — Location | GPS coordinates shown on the HA map |
 | **Sensor** — Guest key ×N | One per guest: TTL countdown, rights, claimed status, app name |
 | **Camera** — Guest QR ×N | Scannable QR code per guest — point the Maveo app at it on mobile. Disabled by default |
@@ -182,8 +183,11 @@ The door then moves with nobody watching it: make sure its safety devices work.
 
 - A change made while the connection to the cloud is down, or whose message gets lost, shows
   up at the next check, up to 30 seconds later.
-- Opening and closing times are accurate to about 2 seconds, and only full travels started
-  from Home Assistant are timed.
+- Only full opening and closing travels are timed, from the message that says the door
+  moves. When that message is missed, only a travel started from Home Assistant is timed.
+- The stick does not say who sent a command, so guest keys and phones cannot be told apart:
+  they all show as the Maveo cloud. A phone that reaches the stick without the cloud would
+  show as a remote.
 - Only the sticks the account owns are listed, not the doors someone shared with it.
 - The Maveo Box is not supported.
 

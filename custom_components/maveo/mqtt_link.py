@@ -23,7 +23,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from aiohttp import ClientSession
@@ -51,11 +51,16 @@ class MqttLink:
         http: ClientSession,
         device_id: str,
         on_message: Callable[[dict[str, Any]], None],
+        on_sent: Callable[[Mapping[str, Any]], None] | None = None,
+        on_received: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._http = http
         self.device_id = device_id
         # Called with each JSON message the stick publishes between exchanges.
         self.on_message = on_message
+        # Called with every command sent and every message, as it arrives.
+        self._on_sent = on_sent
+        self._on_received = on_received
         # Held for a whole exchange (a poll, a command, a ping).
         self.lock = asyncio.Lock()
         self._iot: MaveoIoTClient | None = None
@@ -82,7 +87,14 @@ class MqttLink:
         if self._iot is not None:
             return self._iot, False
 
-        iot = MaveoIoTClient(self._http, auth, config, self.device_id)
+        iot = MaveoIoTClient(
+            self._http,
+            auth,
+            config,
+            self.device_id,
+            on_sent=self._on_sent,
+            on_received=self._on_received,
+        )
         try:
             await iot.connect()
             await iot.subscribe()
