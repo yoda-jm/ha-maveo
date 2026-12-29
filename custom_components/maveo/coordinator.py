@@ -24,7 +24,7 @@ from .const import (
     DOOR_POLL_INTERVAL,
 )
 from .data import MaveoConfigEntry
-from .door import MAX_TRAVEL, Direction, Move
+from .door import MAX_TRAVEL, MOVE_START_WINDOW, DoorTracker
 from .errors import translated
 from .mqtt_link import MqttLink
 
@@ -70,12 +70,6 @@ _AFTER_COMMAND_DELAY = 2.0
 
 _POLL = timedelta(seconds=DEVICE_POLL_INTERVAL)
 _DOOR_POLL = timedelta(seconds=DOOR_POLL_INTERVAL)
-# How long to look for the door to start moving after a command.
-_MOVE_START_WINDOW = timedelta(seconds=20)
-_MOVES = {
-    Command.GARAGE_OPEN["AtoS_g"]: (Direction.OPEN, DOOR_OPENING),
-    Command.GARAGE_CLOSE["AtoS_g"]: (Direction.CLOSE, DOOR_CLOSING),
-}
 
 # Readings of the indoor sensor, dropped when the sensor is no longer paired.
 _HT_READINGS = (
@@ -137,14 +131,18 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_mqtt_error: str | None = None
         # Polls in a row that got no door status.
         self.missed_polls = 0
-        # The last open or close command, to time the door.
-        self.last_move: Move | None = None
+        # Times the door and tells what started it.
+        self.door = DoorTracker()
         # Until when only the door position is polled, every _DOOR_POLL.
         self._door_poll_until: datetime | None = None
         self._door_moving = False
         # The MQTT connection, kept open between polls and shared with commands.
         self.link = MqttLink(
-            entry.runtime_data.session.http, device_id, self._on_stick_message
+            entry.runtime_data.session.http,
+            device_id,
+            self._on_stick_message,
+            on_sent=lambda command: self.door.sent(command, dt_util.utcnow()),
+            on_received=lambda message: self.door.received(message, dt_util.utcnow()),
         )
 
     # ------------------------------------------------------------------
@@ -365,13 +363,8 @@ class MaveoDeviceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _door_command_sent(self, value: int) -> None:
         now = dt_util.utcnow()
-        if value in _MOVES:
-            direction, moving = _MOVES[value]
-            # A second press while the door moves must not restart the clock.
-            if self.data["door_position"] != moving:
-                self.last_move = Move(direction, now)
         if value != Command.GARAGE_STOP["AtoS_g"]:
-            self._door_poll_until = now + _MOVE_START_WINDOW
+            self._door_poll_until = now + MOVE_START_WINDOW
             self._door_moving = False
             self.update_interval = _DOOR_POLL
 

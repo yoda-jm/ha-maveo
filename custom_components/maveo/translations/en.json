@@ -58,6 +58,14 @@
       "open_duration": {"name": "Opening time"},
       "close_duration": {"name": "Closing time"},
       "open_count": {"name": "Openings"},
+      "move_origin": {
+        "name": "Last move started by",
+        "state": {
+          "home_assistant": "Home Assistant",
+          "cloud": "Maveo cloud",
+          "local": "Remote or wall button"
+        }
+      },
       "guest": {"name": "Guest {guest}"},
       "stick_type": {
         "name": "Stick type (guessed)",

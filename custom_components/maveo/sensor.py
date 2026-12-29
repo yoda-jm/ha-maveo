@@ -18,12 +18,11 @@ from homeassistant.components.sensor import (
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.util import dt as dt_util
 
 from .api.client import Device
 from .coordinator import MaveoDeviceCoordinator
 from .data import MaveoConfigEntry
-from .door import Direction, DoorTracker, Travel
+from .door import Direction, Origin, Travel
 from .entity import MaveoEntity, MaveoGuestEntity
 from .guest_coordinator import MaveoGuestCoordinator, async_track_guest_entities
 
@@ -187,6 +186,7 @@ async def async_setup_entry(
                 MaveoTravelTimeSensor(coord, device, "open_duration", Direction.OPEN),
                 MaveoTravelTimeSensor(coord, device, "close_duration", Direction.CLOSE),
                 MaveoOpeningsSensor(coord, device, "open_count", Direction.OPEN),
+                MaveoMoveOriginSensor(coord, device, "move_origin"),
             ]
         )
     async_add_entities(entities)
@@ -248,19 +248,13 @@ class MaveoDeviceSensor(MaveoEntity, SensorEntity):
 # Door travel sensors
 # ---------------------------------------------------------------------------
 
-class _DoorTravelSensor(MaveoEntity, RestoreSensor):
-    """A value updated by each door travel and kept across restarts."""
+class _DoorSensor(MaveoEntity, RestoreSensor):
+    """A value worked out from the door's movements, kept across restarts."""
 
     def __init__(
-        self,
-        coordinator: MaveoDeviceCoordinator,
-        device: Device,
-        key: str,
-        direction: Direction,
+        self, coordinator: MaveoDeviceCoordinator, device: Device, key: str
     ) -> None:
         super().__init__(coordinator, device, key)
-        self._direction = direction
-        self._tracker = DoorTracker()
         self._attr_translation_key = key
 
     async def async_added_to_hass(self) -> None:
@@ -275,13 +269,29 @@ class _DoorTravelSensor(MaveoEntity, RestoreSensor):
         self._track()
         super()._handle_coordinator_update()
 
+    @abstractmethod
     def _track(self) -> None:
-        travel = self._tracker.update(
-            self.state_data["door_position"],
-            dt_util.utcnow(),
-            self.coordinator.last_move,
-        )
-        if travel is not None and travel.direction is self._direction:
+        """Take the door's last movement into account."""
+
+
+class _DoorTravelSensor(_DoorSensor):
+    """A value updated by each door travel in one direction."""
+
+    def __init__(
+        self,
+        coordinator: MaveoDeviceCoordinator,
+        device: Device,
+        key: str,
+        direction: Direction,
+    ) -> None:
+        super().__init__(coordinator, device, key)
+        self._direction = direction
+        self._last: Travel | None = None
+
+    def _track(self) -> None:
+        travel = self.coordinator.door.travels.get(self._direction)
+        if travel is not None and travel is not self._last:
+            self._last = travel
             self._travelled(travel)
 
     @abstractmethod
@@ -290,7 +300,7 @@ class _DoorTravelSensor(MaveoEntity, RestoreSensor):
 
 
 class MaveoTravelTimeSensor(_DoorTravelSensor):
-    """How long the last full opening or closing from Home Assistant took."""
+    """How long the last full opening or closing took."""
 
     _attr_device_class = SensorDeviceClass.DURATION
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -310,6 +320,22 @@ class MaveoOpeningsSensor(_DoorTravelSensor):
 
     def _travelled(self, travel: Travel) -> None:
         self._attr_native_value += 1
+
+
+class MaveoMoveOriginSensor(_DoorSensor):
+    """What started the door's last movement."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(
+        self, coordinator: MaveoDeviceCoordinator, device: Device, key: str
+    ) -> None:
+        super().__init__(coordinator, device, key)
+        self._attr_options = [origin.value for origin in Origin]
+
+    def _track(self) -> None:
+        if self.coordinator.door.seen_moving:
+            self._attr_native_value = self.coordinator.door.origin
 
 
 # ---------------------------------------------------------------------------

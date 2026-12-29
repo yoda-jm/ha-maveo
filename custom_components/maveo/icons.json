@@ -45,6 +45,9 @@
       "open_count": {
         "default": "mdi:counter"
       },
+      "move_origin": {
+        "default": "mdi:gesture-tap-button"
+      },
       "guest": {
         "default": "mdi:account-key"
       }
