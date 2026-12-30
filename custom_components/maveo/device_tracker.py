@@ -49,7 +49,3 @@ class MaveoGarageLocation(MaveoEntity, TrackerEntity):
     @property
     def location_accuracy(self) -> int:
         return 0
-
-    @property
-    def battery_level(self) -> int | None:
-        return None
