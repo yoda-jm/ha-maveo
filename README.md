@@ -15,6 +15,8 @@ Control your **Marantec Maveo** garage door stick from Home Assistant.
 > **Cloud integration** — requires an active internet connection and a Maveo account.
 > All commands and state updates go through the Marantec cloud (AWS IoT + Cognito).
 > The integration cannot operate offline or if the Marantec cloud is unreachable.
+> The command line can also reach a stick through an MQTT broker at home:
+> see [local mode](docs/local-mode.md).
 
 ---
 
@@ -271,6 +273,14 @@ python cli.py bugreport --verbose            # include raw IoT JSON responses
 python cli.py bugreport --no-redact          # include serial, MAC, IP, GPS, session in plain text
 ```
 
+With a stick redirected to an MQTT broker at home, `--local` needs no Maveo account. See
+[local mode](docs/local-mode.md) for the setup and its limits:
+
+```bash
+python cli.py --local <broker> devices           # listen for sticks and show their ids
+python cli.py --local <broker> info <device_id>
+```
+
 ### Reporting a bug
 
 In Home Assistant, open **Settings > Devices & services > Maveo**, choose
@@ -315,6 +325,10 @@ The fakes are adapted from the ones Mark Wallsgrove
 ---
 
 ## Credits
+
+The local mode builds on what **baptiste_hl**, **kouli** and **blind-coder** found and shared
+on the [Home Assistant forum](https://community.home-assistant.io/t/278761): see
+[who found what](docs/local-mode.md#who-found-this).
 
 Keeping guest keys to administrators, and keeping them out of notifications and logs, comes
 from [Mark Wallsgrove](https://github.com/markwallsgrove)'s
