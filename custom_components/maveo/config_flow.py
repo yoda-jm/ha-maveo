@@ -8,6 +8,11 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .api.auth import AuthError, InvalidCredentials, authenticate
 from .api.config import Region, get_config
@@ -15,12 +20,14 @@ from .const import CONF_REFRESH_TOKEN, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
+PASSWORD_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+
 # Home Assistant 2026.10 types its schemas with voluptuous' successor, which the
 # oldest version supported here does not have: hence Any.
 STEP_USER_SCHEMA: Any = vol.Schema(
     {
         vol.Required("email"): str,
-        vol.Required("password"): str,
+        vol.Required("password"): PASSWORD_SELECTOR,
         vol.Optional("region", default="EU"): vol.In(["EU", "US"]),
     }
 )
@@ -28,13 +35,13 @@ STEP_USER_SCHEMA: Any = vol.Schema(
 def _reconfigure_schema(region: str) -> Any:
     return vol.Schema(
         {
-            vol.Required("password"): str,
+            vol.Required("password"): PASSWORD_SELECTOR,
             vol.Required("region", default=region): vol.In(["EU", "US"]),
         }
     )
 
 
-STEP_REAUTH_SCHEMA: Any = vol.Schema({vol.Required("password"): str})
+STEP_REAUTH_SCHEMA: Any = vol.Schema({vol.Required("password"): PASSWORD_SELECTOR})
 
 
 class MaveoConfigFlow(ConfigFlow, domain=DOMAIN):

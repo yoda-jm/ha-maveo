@@ -10,6 +10,7 @@ import json
 from datetime import timedelta
 from typing import Any
 
+from homeassistant.components.diagnostics import REDACTED
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
@@ -60,6 +61,7 @@ async def test_diagnostics_redact_secrets(
         PASSWORD,
         identity_id,
         entry.data["refresh_token"],
+        "guest-0001",
         "guest-secret",
         "Alice's phone",
         "SN0001",
@@ -77,7 +79,7 @@ async def test_diagnostics_redact_secrets(
     assert device["missed_polls"] == 0
     assert device["state"]["data"]["door_position"] == 4
     assert device["state"]["data"]["is_bluefi"] is False
-    assert device["guests"]["data"][0]["user_id"] == "guest-0001"
+    assert device["guests"]["data"][0]["user_id"] == REDACTED
     assert diag["entry"]["region"] == "EU"
     assert diag["credentials_expire_at"]
 

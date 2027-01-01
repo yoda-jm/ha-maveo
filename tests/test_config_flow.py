@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import dataclasses
+from typing import Any
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.selector import TextSelector, TextSelectorType
 
 from custom_components.maveo import config_flow
 from custom_components.maveo.api import config as maveo_config
@@ -136,3 +138,18 @@ async def test_reconfigure_changes_the_region(
     assert entry.data["password"] == PASSWORD
     assert entry.data["refresh_token"]
     assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        config_flow.STEP_USER_SCHEMA,
+        config_flow._reconfigure_schema("EU"),
+        config_flow.STEP_REAUTH_SCHEMA,
+    ],
+    ids=["user", "reconfigure", "reauth"],
+)
+def test_password_is_masked(schema: Any) -> None:
+    field = schema.schema["password"]
+    assert isinstance(field, TextSelector)
+    assert field.config["type"] == TextSelectorType.PASSWORD
