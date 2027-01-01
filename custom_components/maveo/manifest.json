@@ -1,6 +1,7 @@
 {
   "domain": "maveo",
   "name": "Maveo",
+  "categories": ["blinds_curtains"],
   "codeowners": ["@yoda-jm"],
   "config_flow": true,
   "documentation": "https://github.com/yoda-jm/ha-maveo",
