@@ -28,6 +28,7 @@ TO_REDACT = {
     "wifi_ip",
     "wifi_mac",
     "nametag1",
+    "user_id",
 }
 
 
